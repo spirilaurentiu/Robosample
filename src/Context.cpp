@@ -9663,6 +9663,7 @@ Context::updSubZMatrixBATsToWorld(
 
 	// Iterate ZMatrix and bonds
 	int prevMolIx = -1;
+	int BOIx = 0;
 	size_t zMatCnt = 0;
 	for (const auto& row : zMatrixTable) {
 
@@ -9680,7 +9681,6 @@ Context::updSubZMatrixBATsToWorld(
 		Topology& topology = topologies[childMolIx];
 
 		// Iterate BONDS and get bond // ======================================
-		int BOIx;
 		if(prevMolIx != childMolIx){
 			BOIx = 0;
 		}
@@ -9702,10 +9702,12 @@ Context::updSubZMatrixBATsToWorld(
 			SimTK::DuMMForceFieldSubsystem& dumm = *(world.updForceField());
 			SimTK::MobilizedBodyIndex childMbx = dumm.getAtomBody(child_dAIx);
 
-			// Insert key and value into the map
+			// Rebind key to replicaBATrow in the map
 			for(size_t sami = 0; sami < worlds[wIx].samplers.size(); sami++){
 
-				(pHMC((worlds[wIx].samplers[sami]))->subZMatrixBATs_ref).at(childMbx) = replicaBATrow;
+				auto& subBATs = pHMC(worlds[wIx].samplers[sami])->subZMatrixBATs_ref;
+				subBATs.erase(childMbx);
+				subBATs.insert({childMbx, replicaBATrow});
 
 			}
 
