@@ -74,11 +74,7 @@ set(ROBOSAMPLE_INCLUDE_DIRS
     ${CMAKE_SOURCE_DIR}/pcg-cpp/include
 )
 
-
-
-
-
-
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Compiler flags for Debug and Release builds
 set(COMMON_FLAGS "-msse4.1 -mavx -Wno-c++17-extensions")
