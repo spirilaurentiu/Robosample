@@ -58,8 +58,8 @@ Context::Context(const std::string& baseName_arg, uint32_t seed, uint32_t thread
 	this->swapEvery = swapFreq;
 	this->swapFixman = swapFixmanFreq;
 
-	foutU = std::ofstream(baseName + "_U.bin", std::ios::binary | std::ios::app);
-	foutUDot = std::ofstream(baseName + "_U_dot.bin", std::ios::binary | std::ios::app);
+	//foutU = std::ofstream(baseName + "_U.bin", std::ios::binary | std::ios::app); SALIERI
+	//foutUDot = std::ofstream(baseName + "_U_dot.bin", std::ios::binary | std::ios::app); SALIERI
 
 	if(DEBUG_MEMORY == 1){stdcout_memdebug("Context::Context END");}
 
@@ -4308,7 +4308,7 @@ void Context::addThermodynamicState(
 	thermodynamicStates.back().setDistortArgs(rexDistortArgs);
 	thermodynamicStates.back().setFlowOptions(rexFlowOptions);
 	thermodynamicStates.back().setWorkOptions(rexWorkOptions);
-	thermodynamicStates.back().appendLog(baseName + ".repl" + std::to_string(index) + ".csv");
+	//thermodynamicStates.back().appendLog(baseName + ".repl" + std::to_string(index) + ".csv"); SALIERI
 	thermodynamicStates.back().appendDCDReporter(baseName + ".repl" + std::to_string(index) + ".dcd", natoms, topologies.size());
 
 	// Set integrating method
@@ -6211,26 +6211,27 @@ void Context::writeLog(int mixi, int replicaIx) {
 
 		// Write to log
 		// round_ix replica_ix temperature world_ix NU accepted_steps pe_o pe_set ke_o ke_n fix_o fix_n fix_set timestep mdstep acc
-		thermodynamicStates[whichLog].logFile
-				<< std::fixed << std::setprecision(0) << mixi << ","
-                << replicaIx << ","
-                << std::fixed << std::setprecision(3) << temperature << ","
-                << std::fixed << std::setprecision(0) << wIx << ","
-                << NU << ","
-                << acceptedSteps << ","
-                << std::fixed << std::setprecision(2)
-				<< pe_o << ","
-				<< pe_n << ","
-                << pe_set << ","
-                << ke_o << ","
-                << ke_n << ","
-				<< ke_set << ","
-                << fix_o << ","
-                << fix_n << ","
-                << fix_set << ","
-				<< timestep << ","
-				<< mdstep << ","
-				<< acc << std::endl;
+		
+		// thermodynamicStates[whichLog].logFile // SALIERI
+		// 		<< std::fixed << std::setprecision(0) << mixi << ","
+        //         << replicaIx << ","
+        //         << std::fixed << std::setprecision(3) << temperature << ","
+        //         << std::fixed << std::setprecision(0) << wIx << ","
+        //         << NU << ","
+        //         << acceptedSteps << ","
+        //         << std::fixed << std::setprecision(2)
+		// 		<< pe_o << ","
+		// 		<< pe_n << ","
+        //         << pe_set << ","
+        //         << ke_o << ","
+        //         << ke_n << ","
+		// 		<< ke_set << ","
+        //         << fix_o << ","
+        //         << fix_n << ","
+        //         << fix_set << ","
+		// 		<< timestep << ","
+		// 		<< mdstep << ","
+		// 		<< acc << std::endl;
 	}
 }
 
@@ -6261,7 +6262,7 @@ if(CHECK_COORDS_FLAG){
 void Context::writeReplicaLogAndDCD(int mixi, int replicaIx, int printFreq) {
 
     if ((mixi + 1) % printFreq != 0) return;
-    writeLog(mixi + 1, replicaIx);
+    //writeLog(mixi + 1, replicaIx); SALIERI
     REXLog(mixi + 1, replicaIx);
     std::cout << std::flush;
 
@@ -6732,8 +6733,8 @@ void Context::RunREX(int equilRounds, int prodRounds)
 	} // end rounds
 
 	//PrintNofAcceptedSwapsMatrix();
-	foutU.close();
-	foutUDot.close();
+	//foutU.close(); // SALIERI
+	//foutUDot.close(); // SALIERI
 
 }
 
