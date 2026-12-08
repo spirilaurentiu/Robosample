@@ -100,6 +100,23 @@ class bBond /* : public intpair */ {
 		const int getMoleculeIndex() const;
 		void setMoleculeIndex(int);
 
+		void setLocalBondCenters(int atomA, int slotA0Based, int atomB, int slotB0Based) {
+			if (i == atomA && j == atomB) {
+				iLocalBC = slotA0Based;
+				jLocalBC = slotB0Based;
+			} else if (i == atomB && j == atomA) {
+				iLocalBC = slotB0Based;
+				jLocalBC = slotA0Based;
+			}
+		}
+		int getLocalBondCenterForAtom(int amberAtomIx) const {
+			if (amberAtomIx == i) return iLocalBC;
+			if (amberAtomIx == j) return jLocalBC;
+			return -1;
+		}
+		int getILocalBC() const { return iLocalBC; }
+		int getJLocalBC() const { return jLocalBC; }
+
 	private:
 		std::vector<SimTK::BondMobility::Mobility> mobilities;
 		// std::vector<float> uScaleFactors = std::vector<float>(1, 1.0);
@@ -115,6 +132,8 @@ class bBond /* : public intpair */ {
 		// These will correspond to bSpecificAtom.number
 		int i = std::numeric_limits<int>::min();
 		int j = std::numeric_limits<int>::min();
+		int iLocalBC = -1; // 0-based BondCenter slot on atoms[i]
+		int jLocalBC = -1; // 0-based BondCenter slot on atoms[j]
 
 	private:
 		//int rigid;

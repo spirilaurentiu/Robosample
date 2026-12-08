@@ -2236,6 +2236,15 @@ void Context::buildAcyclicGraph(
 		// Also set it's molecule index
 		bond.setMoleculeIndex(molIx);
 
+		// Record 0-based local BondCenter slots assigned on parent and child
+		const int parentBCSlot0 = parentNofBonds - parentNofFreebonds;
+		const int childBCSlot0  = 0; // Child's inboard bond is always "bond1" (slot 0)
+		parent.recordBondCenterPartner(parentBCSlot0, childAmberIx);
+		child.recordBondCenterPartner(childBCSlot0, parentAmberIx);
+		parent.incrNonRingDegree();
+		child.incrNonRingDegree();
+		bond.setLocalBondCenters(parentAmberIx, parentBCSlot0, childAmberIx, childBCSlot0);
+
 		// ====================== RECORD MODIFICATION =====================
 
 		// Decrease freebonds
@@ -2331,6 +2340,13 @@ void Context::closeARingWithThisBond(Topology& topology, bBond& bond, int molIx)
 	child.setMoleculeIndex(molIx);
 	parent.setMoleculeIndex(molIx);
 	bond.setMoleculeIndex(molIx);
+
+	// Record 0-based local BondCenter slots assigned on both ring-closing atoms
+	const int leftBCSlot0  = leftNode.getNBonds() - leftNode.getFreebonds();
+	const int rightBCSlot0 = rightNode.getNBonds() - rightNode.getFreebonds();
+	leftNode.recordBondCenterPartner(leftBCSlot0, bond.j);
+	rightNode.recordBondCenterPartner(rightBCSlot0, bond.i);
+	bond.setLocalBondCenters(bond.i, leftBCSlot0, bond.j, rightBCSlot0);
 
 	// ====================== RECORD MODIFICATION =====================
 
@@ -7513,6 +7529,10 @@ SimTK::State& Context::setAtoms_CompoundsAndDuMM(
 	// Arrays of Transforms
 	SimTK::Transform G_X_T;
 
+	// Direct table-driven Ground atom frames (replaces extractAtomTargets + setAtoms_Compound_Match)
+	flattenAtomsLocations(otherWorldsAtomsLocations, directFlatPositions);
+	calcDirectAtomFramesInGround(directFlatPositions, directAtomFramesInGround);
+
 	// Loop through molecules/topologies
 	for(std::size_t topoIx = 0; topoIx < otherWorldsAtomsLocations.size();
 	topoIx++)
@@ -7526,52 +7546,34 @@ SimTK::State& Context::setAtoms_CompoundsAndDuMM(
 				otherWorldsAtomsLocations[topoIx]);
 		}
 
-		// 1. COMPOUND MATCHDEFAULT
+		// 1. COMPOUND MATCHDEFAULT (commented out: replaced by directAtomFramesInGround above)
 		///////////////////////////////////////////////////////////
 
 		// Convenient vars
 		Topology& currTopology = (topologies)[topoIx];
 		int currNAtoms = currTopology.getNumAtoms();
 
-		// Convert input coordinates to Compound-friendly datatype
-		std::map<SimTK::Compound::AtomIndex, SimTK::Vec3> atomTargets;
-		destWorld.extractAtomTargets(
-			topoIx, otherWorldsAtomsLocations, atomTargets);
+		// std::map<SimTK::Compound::AtomIndex, SimTK::Vec3> atomTargets;
+		// destWorld.extractAtomTargets(
+		// 	topoIx, otherWorldsAtomsLocations, atomTargets);
+		// G_X_T = destWorld.setAtoms_Compound_Match(
+		// 	topoIx, atomTargets);
 
-		if(DEBUG_SPEED == 1){ // TIMER
-			Context_time_point = std::chrono::steady_clock::now(); // TIMER
-			std::cout << "TIMER Context::setAtoms_SP_NEW__extractAtomTargets "			// TIMER
-					<< std::chrono::duration_cast<std::chrono::nanoseconds>( 	// TIMER
-					Context_time_point.time_since_epoch()).count() << "\n";		// TIMER
-		} // DEBUG_SPEED TIMER
-
-
-		// Use Molmodel's Compound match functions to set the new conf
-		G_X_T = destWorld.setAtoms_Compound_Match(
-			topoIx, atomTargets);
-
-		if(DEBUG_SPEED == 1){ // TIMER
-			Context_time_point = std::chrono::steady_clock::now(); // TIMER
-			std::cout << "TIMER Context::setAtoms_SP_NEW__setAtoms_Compound_Match "			// TIMER
-					<< std::chrono::duration_cast<std::chrono::nanoseconds>( 	// TIMER
-					Context_time_point.time_since_epoch()).count() << "\n";		// TIMER
-		} // DEBUG_SPEED TIMER
-
-		//matchDefaultConfiguration(topoIx, atomTargets);
-
-		// 2.1 MORE COMPOUND FOR DUMM
+		// 2.1 DIRECT FRAMES & LOCS IN MOBODS FOR DUMM
 		///////////////////////////////////////////////////////////
 
 		// Get locations for DuMM
 		SimTK::Vec3 locs[currNAtoms];
 
-		// Set CompoundAtom frameInMobilizedFrame and get loc in mobod
-		destWorld.setAtoms_Compound_FramesAndLocsInMobods(
-			topoIx, atomTargets, locs);
+		// Set CompoundAtom frameInMobilizedFrame and get loc in mobod directly
+		destWorld.setAtoms_Direct_FramesAndLocsInMobods(
+			topoIx, directFlatPositions, directAtomFramesInGround, locs);
+		// destWorld.setAtoms_Compound_FramesAndLocsInMobods(
+		// 	topoIx, atomTargets, locs);
 
 		if(DEBUG_SPEED == 1){ // TIMER
 			Context_time_point = std::chrono::steady_clock::now(); // TIMER
-			std::cout << "TIMER Context::setAtoms_SP_NEW__setAtoms_Compound_FramesAndLocsInMobods "			// TIMER
+			std::cout << "TIMER Context::setAtoms_SP_NEW__setAtoms_Direct_FramesAndLocsInMobods "			// TIMER
 					<< std::chrono::duration_cast<std::chrono::nanoseconds>( 	// TIMER
 					Context_time_point.time_since_epoch()).count() << "\n";		// TIMER
 		} // DEBUG_SPEED TIMER
@@ -7590,6 +7592,10 @@ SimTK::State& Context::setAtoms_CompoundsAndDuMM(
 		} // DEBUG_SPEED TIMER
 
 	} // every Topology
+
+	// Note: verifyDirectFramesAndBATParity compares against Compound's matchDefault* output,
+	// so keep it commented out while setAtoms_Compound_Match is bypassed.
+	// verifyDirectFramesAndBATParity(otherWorldsAtomsLocations);
 
 	return someState;
 
@@ -7653,28 +7659,30 @@ Context::setAtoms_XPF_XBM( int wIx){
 			if(bond.getBondMobility(wIx) != SimTK::BondMobility::Mobility::Rigid){
 				
 				std::vector<SimTK::Transform> mobodTs =
-					calc_XPF_XBM(
+					calc_XPF_XBM_Direct(
 						wIx, topology,
-						child_cAIx, parent_cAIx,
-						bond.getBondMobility(wIx),
-						someState);
+						childNo, parentNo,
+						bond,
+						bond.getBondMobility(wIx));
+				// std::vector<SimTK::Transform> mobodTs =
+				// 	calc_XPF_XBM(
+				// 		wIx, topology,
+				// 		child_cAIx, parent_cAIx,
+				// 		bond.getBondMobility(wIx),
+				// 		someState);
 				
 				childAtomMobod.setDefaultInboardFrame(mobodTs[0]);
 				childAtomMobod.setDefaultOutboardFrame(mobodTs[1]);
 
 			}
 
-			// Set mobods X_PFs and X_BMs for atoms
-			SimTK::Transform G_X_T = topology.getTopLevelTransform();
-			
+			// Set mobods X_PFs and X_BMs for base/root atoms directly from directAtomFramesInGround
 			if(atoms[parentNo].getIsRoot()){
-				SimTK::Transform T_X_base = topology.getTopTransform_FromMap(parent_cAIx);
-				SimTK::Transform G_X_base = G_X_T * T_X_base;
+				const SimTK::Transform& G_X_base = directAtomFramesInGround[parentNo];
 				parentAtomMobod.setDefaultInboardFrame(G_X_base);
 				parentAtomMobod.setDefaultOutboardFrame(SimTK::Transform());
 			}else if(atoms[childNo].getIsRoot()){
-				SimTK::Transform T_X_base = topology.getTopTransform_FromMap(parent_cAIx);
-				SimTK::Transform G_X_base = G_X_T * T_X_base;
+				const SimTK::Transform& G_X_base = directAtomFramesInGround[parentNo];
 				childAtomMobod.setDefaultInboardFrame(G_X_base);
 				childAtomMobod.setDefaultOutboardFrame(SimTK::Transform());				
 			}
@@ -8042,6 +8050,109 @@ Context::calc_XPF_XBM(
 		return std::vector<SimTK::Transform> {P_X_F_anglePin, B_X_M_anglePin};
 	}
 
+}
+
+/*! <!-- Direct table-driven replacement for calc_XPF_XBM (no Compound::matchDefault* required) --> */
+std::vector<SimTK::Transform>
+Context::calc_XPF_XBM_Direct(
+	int wIx,
+	Topology& topology,
+	int childAmberIx,
+	int parentAmberIx,
+	const bBond& bond,
+	SimTK::BondMobility::Mobility mobility) const
+{
+	SimTK::DuMMForceFieldSubsystem& dumm = *worlds[wIx].forceField;
+	SimTK::SimbodyMatterSubsystem& matter = *worlds[wIx].matter;
+
+	SimTK::Compound::AtomIndex childAIx = atoms[childAmberIx].getCompoundAtomIndex();
+	SimTK::MobilizedBodyIndex childAtomMbx = topology.getAtomMobilizedBodyIndexThroughDumm(childAIx, dumm);
+	const SimTK::MobilizedBody& childAtomMobod = matter.getMobilizedBody(childAtomMbx);
+
+	const SimTK::MobilizedBody& parentMobod = childAtomMobod.getParentMobilizedBody();
+	SimTK::MobilizedBodyIndex parentMbx = parentMobod.getMobilizedBodyIndex();
+
+	// Bound directly to Ground
+	if (parentMobod.isGround()) {
+		const int baseAmberIx = topology.getNumber(SimTK::Compound::AtomIndex(0));
+		return std::vector<SimTK::Transform>{
+			directAtomFramesInGround[baseAmberIx],
+			SimTK::Transform()
+		};
+	}
+
+	// Direct BondCenter Ground frames for parent and child
+	const int parSlot = bond.getLocalBondCenterForAtom(parentAmberIx);
+	const int chiSlot = bond.getLocalBondCenterForAtom(childAmberIx);
+
+	const SimTK::Transform G_X_parBC = calcDirectBondCenterFrameInGround(
+		parentAmberIx, childAmberIx, parSlot, directFlatPositions, directAtomFramesInGround);
+	const SimTK::Transform G_X_chiBC = calcDirectBondCenterFrameInGround(
+		childAmberIx, parentAmberIx, chiSlot, directFlatPositions, directAtomFramesInGround);
+
+	// Exact equivalents of Compound's BondCenter & Bond relative frames
+	const SimTK::Transform X_parentBC_childBC = ~G_X_parBC * G_X_chiBC;
+	const SimTK::Transform X_childBC_parentBC = ~X_parentBC_childBC;
+
+	const SimTK::Transform X_parentAtom_BCpar = ~directAtomFramesInGround[parentAmberIx] * G_X_parBC;
+	const SimTK::Transform X_childAtom_BCchi  = ~directAtomFramesInGround[childAmberIx]  * G_X_chiBC;
+	const SimTK::Transform X_BCchi_childAtom  = ~X_childAtom_BCchi;
+
+	// Origin atom of parent mobilized body -> child atom relative transform
+	const std::pair<int, SimTK::Compound::AtomIndex>& topoAtomPair = worlds[wIx].getMobodRootAtomIndex(parentMbx);
+	const int parentRootAmberIx = topology.getNumber(topoAtomPair.second);
+	const SimTK::Transform Proot_X_root =
+		~directAtomFramesInGround[parentRootAmberIx] * directAtomFramesInGround[childAmberIx];
+
+	// B_X_Ms
+	const SimTK::Transform B_X_M          = X_to_Z;
+	const SimTK::Transform B_X_M_anglePin = X_parentBC_childBC;
+	const SimTK::Transform B_X_M_pin      = X_parentBC_childBC * X_to_Z;
+
+	// P_X_Fs
+	const SimTK::Transform P_X_F          = Proot_X_root * B_X_M;
+	const SimTK::Transform P_X_F_anglePin = Proot_X_root * B_X_M_anglePin;
+	const SimTK::Transform P_X_F_pin      = Proot_X_root * B_X_M_pin;
+
+	// Spherical
+	const SimTK::Transform P_X_F_spheric = SimTK::Transform()
+		* Proot_X_root
+		* X_parentBC_childBC
+		* X_to_Y
+		* Y_to_Z;
+	const SimTK::Transform M_X_B_spheric = SimTK::Transform()
+		* Z_to_Y
+		* Y_to_X
+		* X_childBC_parentBC;
+	const SimTK::Transform B_X_M_spheric = ~M_X_B_spheric;
+
+	// OrthoSpherical
+	const SimTK::Transform P_X_F_orthospheric = X_parentAtom_BCpar;
+	const SimTK::Transform M_X_B_orthospheric = X_parentBC_childBC * X_BCchi_childAtom;
+	const SimTK::Transform B_X_M_orthospheric = ~M_X_B_orthospheric;
+
+	const bool anglePin_OR =
+		mobility == SimTK::BondMobility::Mobility::AnglePin ||
+		mobility == SimTK::BondMobility::Mobility::Slider ||
+		mobility == SimTK::BondMobility::Mobility::BendStretch;
+
+	if (anglePin_OR) {
+		return std::vector<SimTK::Transform>{P_X_F_anglePin, B_X_M_anglePin};
+	} else if (mobility == SimTK::BondMobility::Mobility::Torsion ||
+	           mobility == SimTK::BondMobility::Mobility::Cylinder) {
+		return std::vector<SimTK::Transform>{P_X_F_pin, B_X_M_pin};
+	} else if (mobility == SimTK::BondMobility::Mobility::BallM ||
+	           mobility == SimTK::BondMobility::Mobility::Rigid ||
+	           mobility == SimTK::BondMobility::Mobility::Translation) {
+		return std::vector<SimTK::Transform>{P_X_F, B_X_M};
+	} else if (mobility == SimTK::BondMobility::Mobility::Spherical) {
+		return std::vector<SimTK::Transform>{P_X_F_spheric, B_X_M_spheric};
+	} else if (mobility == SimTK::BondMobility::Mobility::OrthoSpherical) {
+		return std::vector<SimTK::Transform>{P_X_F_orthospheric, B_X_M_orthospheric};
+	} else {
+		warn("Warning: unknown mobility");
+		return std::vector<SimTK::Transform>{P_X_F_anglePin, B_X_M_anglePin};
+	}
 }
 
 
@@ -9944,6 +10055,492 @@ void Context::PrintZMatrixMobods(int wIx, SimTK::State& someState)
 		zMatCnt++;
 	}
 
+}
+
+/*!
+ * <!-- Flatten molecule-grouped (bSpecificAtom*, Vec3) pairs into a flat Amber-indexed Vec3 array -->
+*/
+void Context::flattenAtomsLocations(
+	const std::vector<std::vector<std::pair<bSpecificAtom *, SimTK::Vec3>>>& groupedLocations,
+	std::vector<SimTK::Vec3>& flatPositionsOut) const
+{
+	flatPositionsOut.assign(atoms.size(), SimTK::Vec3(SimTK::NaN));
+	std::vector<unsigned char> seen(atoms.size(), 0);
+
+	for (const auto& molLocations : groupedLocations) {
+		for (const auto& entry : molLocations) {
+			if (entry.first == nullptr) {
+				throw std::invalid_argument("Context::flattenAtomsLocations: null atom pointer");
+			}
+			const int atomIx = entry.first->getNumber();
+			if (atomIx < 0 || static_cast<size_t>(atomIx) >= atoms.size()) {
+				throw std::out_of_range("Context::flattenAtomsLocations: invalid Amber atom index "
+					+ std::to_string(atomIx));
+			}
+			if (seen[atomIx]) {
+				throw std::invalid_argument("Context::flattenAtomsLocations: duplicate coordinates for atom "
+					+ std::to_string(atomIx));
+			}
+			flatPositionsOut[atomIx] = entry.second;
+			seen[atomIx] = 1;
+		}
+	}
+
+	for (size_t a = 0; a < seen.size(); ++a) {
+		if (!seen[a]) {
+			throw std::invalid_argument("Context::flattenAtomsLocations: missing coordinates for atom "
+				+ std::to_string(a));
+		}
+	}
+}
+
+/*!
+ * <!-- Convert flat Cartesian coordinates into per-molecule root poses + zMatrixBAT rows -->
+*/
+void Context::cartesianToBAT(
+	const std::vector<SimTK::Vec3>& flatPositions,
+	std::vector<RootExternalPose>& rootPosesOut,
+	std::vector<std::vector<SimTK::Real>>& batOut) const
+{
+	if (flatPositions.size() != atoms.size()) {
+		throw std::invalid_argument("Context::cartesianToBAT: flatPositions size mismatch");
+	}
+
+	const auto& molRoots = internCoords.getRoots();
+	rootPosesOut.resize(molRoots.size());
+	for (size_t m = 0; m < molRoots.size(); ++m) {
+		const TORSION& rt = molRoots[m];
+		rootPosesOut[m].r0 = flatPositions[rt.first];
+		rootPosesOut[m].R0 = SimTK::Rotation();
+
+		if (rt.second >= 0) {
+			const SimTK::UnitVec3 u01(flatPositions[rt.second] - flatPositions[rt.first]);
+			if (rt.third >= 0) {
+				// Use second row of this molecule in zMatrixTable to match exact angle reference atom
+				SimTK::Vec3 planeRefVec = flatPositions[rt.third] - flatPositions[rt.second];
+				const auto& molBonds = internCoords.getMoleculeBonds(static_cast<int>(m));
+				if (molBonds.size() >= 2) {
+					const int b1Child  = molBonds[1].first;
+					const int b1Parent = molBonds[1].second;
+					const int b1Ref    = (b1Parent == rt.first) ? rt.second : rt.first;
+					const SimTK::UnitVec3 e1(flatPositions[b1Ref] - flatPositions[b1Parent]);
+					const SimTK::Vec3 vChild = flatPositions[b1Child] - flatPositions[b1Parent];
+					// Choose R0 so e1 x vChild aligns with +Z of R0
+					const SimTK::Vec3 zCandidate = SimTK::cross(e1, vChild);
+					if (zCandidate.normSqr() > 1e-24) {
+						rootPosesOut[m].R0 = SimTK::Rotation(
+							u01, SimTK::XAxis, SimTK::UnitVec3(zCandidate), SimTK::ZAxis);
+						continue;
+					}
+				}
+				rootPosesOut[m].R0 = SimTK::Rotation(u01, SimTK::XAxis, planeRefVec, SimTK::YAxis);
+			} else {
+				const SimTK::Vec3 refAxis = (std::abs(u01[0]) < 0.9)
+					? SimTK::Vec3(1, 0, 0) : SimTK::Vec3(0, 1, 0);
+				rootPosesOut[m].R0 = SimTK::Rotation(u01, SimTK::XAxis, refAxis, SimTK::YAxis);
+			}
+		}
+	}
+
+	batOut.resize(zMatrixTable.size());
+	for (size_t r = 0; r < zMatrixTable.size(); ++r) {
+		const auto& row = zMatrixTable[r];
+		if (row.size() < 4) {
+			throw std::invalid_argument("Context::cartesianToBAT: zMatrixTable row has fewer than 4 entries");
+		}
+		batOut[r].assign(3, SimTK::NaN);
+
+		const SimTK::Vec3 v01 = flatPositions[row[0]] - flatPositions[row[1]];
+		batOut[r][0] = v01.norm();
+
+		if (row[2] >= 0) {
+			const SimTK::UnitVec3 u1(v01);
+			const SimTK::UnitVec3 u2(flatPositions[row[2]] - flatPositions[row[1]]);
+			const SimTK::Real cosTheta = SimTK::clamp(SimTK::Real(-1), SimTK::dot(u1, u2), SimTK::Real(1));
+			batOut[r][1] = std::acos(cosTheta);
+
+			if (row[3] >= 0) {
+				SimTK::Vec3 p0 = flatPositions[row[0]];
+				SimTK::Vec3 p1 = flatPositions[row[1]];
+				SimTK::Vec3 p2 = flatPositions[row[2]];
+				SimTK::Vec3 p3 = flatPositions[row[3]];
+				batOut[r][2] = bDihedral(p0, p1, p2, p3);
+			}
+		}
+	}
+}
+
+/*!
+ * <!-- Reconstruct flat Cartesian coordinates from per-molecule root poses + zMatrixBAT (NeRF) -->
+*/
+void Context::batToCartesian(
+	const std::vector<RootExternalPose>& rootPoses,
+	const std::vector<std::vector<SimTK::Real>>& batIn,
+	std::vector<SimTK::Vec3>& flatPositionsOut) const
+{
+	const auto& molRoots = internCoords.getRoots();
+	if (rootPoses.size() != molRoots.size()) {
+		throw std::invalid_argument("Context::batToCartesian: rootPoses size mismatch");
+	}
+	if (batIn.size() != zMatrixTable.size()) {
+		throw std::invalid_argument("Context::batToCartesian: batIn size mismatch");
+	}
+
+	flatPositionsOut.assign(atoms.size(), SimTK::Vec3(SimTK::NaN));
+
+	// 1. Place root atom of each molecule (covers single-atom ions as well)
+	for (size_t m = 0; m < molRoots.size(); ++m) {
+		flatPositionsOut[molRoots[m].first] = rootPoses[m].r0;
+	}
+
+	// 2. Walk zMatrixTable in topological parent-before-child order
+	for (size_t r = 0; r < zMatrixTable.size(); ++r) {
+		const auto& row = zMatrixTable[r];
+		const int a0 = row[0];
+		const int a1 = row[1];
+		const int a2 = row[2];
+		const int a3 = row[3];
+		const int molIx = atoms[a0].getMoleculeIndex();
+		const SimTK::Real d = batIn[r][0];
+
+		if (a2 < 0) {
+			// 1st bond of molecule: along +X axis of R0
+			flatPositionsOut[a0] = flatPositionsOut[a1] + rootPoses[molIx].R0.x() * d;
+			continue;
+		}
+
+		const SimTK::Real theta = batIn[r][1];
+		if (a3 < 0) {
+			// 2nd bond of molecule: in XY plane of R0 with e1 x vChild aligned with +Z of R0
+			const SimTK::UnitVec3 e1(flatPositionsOut[a2] - flatPositionsOut[a1]);
+			const SimTK::UnitVec3 n(rootPoses[molIx].R0.z());
+			const SimTK::UnitVec3 e2(SimTK::cross(n, e1));
+			flatPositionsOut[a0] = flatPositionsOut[a1]
+				+ d * (std::cos(theta) * e1 + std::sin(theta) * e2);
+			continue;
+		}
+
+		// General atom (4+ atoms): NeRF placement consistent with bDihedral(a0, a1, a2, a3)
+		const SimTK::Real phi = batIn[r][2];
+		const SimTK::UnitVec3 u12(flatPositionsOut[a2] - flatPositionsOut[a1]);
+		const SimTK::Vec3     v23 = flatPositionsOut[a3] - flatPositionsOut[a2];
+		const SimTK::UnitVec3 n(SimTK::cross(u12, v23));
+		const SimTK::UnitVec3 m(SimTK::cross(n, u12));
+
+		const SimTK::Vec3 dir = std::cos(theta) * u12
+			+ std::sin(theta) * (std::cos(phi) * m - std::sin(phi) * n);
+		flatPositionsOut[a0] = flatPositionsOut[a1] + d * dir;
+	}
+}
+
+/*!
+ * <!-- Compute every atom's canonical Ground frame G_X_atom directly from atoms + flat Cartesian coords -->
+*/
+void Context::calcDirectAtomFramesInGround(
+	const std::vector<SimTK::Vec3>& flatPositions,
+	std::vector<SimTK::Transform>& G_X_atomOut) const
+{
+	if (flatPositions.size() != atoms.size()) {
+		throw std::invalid_argument("Context::calcDirectAtomFramesInGround: flatPositions size mismatch");
+	}
+
+	G_X_atomOut.resize(atoms.size());
+
+	// Pass 1: polyvalent atoms with >= 2 bonds (both BC0 and BC1 neighbors exist).
+	// In bSpecificAtom::setAtomCompound + CompoundRep::matchDefaultDirections:
+	//   BC0 = (+1, 0, 0) in atom frame;
+	//   BC1 = Rotation(theta, -ZAxis) * BC0 = (cos(theta), -sin(theta), 0), i.e. -Y half-plane.
+	for (size_t a = 0; a < atoms.size(); ++a) {
+		const bSpecificAtom& at = atoms[a];
+		const int n0 = at.getBC0Neighbor();
+		const int n1 = at.getBC1Neighbor();
+		if (n0 >= 0 && n1 >= 0) {
+			const SimTK::UnitVec3 dirBC0(flatPositions[n0] - flatPositions[a]);
+			const SimTK::Vec3     vecBC1 = flatPositions[n1] - flatPositions[a];
+			G_X_atomOut[a] = SimTK::Transform(
+				SimTK::Rotation(dirBC0, SimTK::XAxis, -vecBC1, SimTK::YAxis),
+				flatPositions[a]);
+		}
+	}
+
+	// Pass 2: tree-bond overrides where Compound's matchDefaultDihedralAngles skips ring-closing bonds!
+	// When child has valence >= 2 and its BC1 ("bond2") is a RING-CLOSING bond while child has NO
+	// non-ring-closing outboard neighbor, matchDefaultDihedralAngles skips ALL 4-atom quads across
+	// (parent -- child), leaving bond(parent, child)'s internal dihedral at 0.0 rad.
+	// In that exact case, Compound's forward tree kinematics places child's frame via:
+	//   G_X_chiBC0.R() = G_X_parBC.R() * R(pi, Y), and since childBC0_in_childAtom = Identity
+	//   (BC0 = +X, BC1 = -Y half-plane -> yRef = BC1 has negative Y? Wait: in calcDefaultBondCenterFrameInAtomFrame(0),
+	//    BC0 = (1,0,0), ydir = BC1 = (cos t, -sin t, 0) -> Rotation(X, XAxis, ydir, YAxis) = diag(1, -1, -1) = R(pi, X)!),
+	//   so G_X_child.R() = G_X_parBC.R() * R(pi, Y) * R(pi, X) = G_X_parBC.R() * R(pi, Z).
+	const auto& allBONDS = internCoords.getBonds();
+	for (size_t molIx = 0; molIx < allBONDS.size(); ++molIx) {
+		const auto& molBonds = allBONDS[molIx];
+		for (size_t bIdx = 0; bIdx < molBonds.size(); ++bIdx) {
+			const int childNo  = molBonds[bIdx].first;
+			const int parentNo = molBonds[bIdx].second;
+			const bSpecificAtom& childAt  = atoms[childNo];
+			const bSpecificAtom& parentAt = atoms[parentNo];
+
+			if (childAt.getBC0Neighbor() < 0 || childAt.getBC1Neighbor() < 0) {
+				continue;
+			}
+
+			// Check if parent and child each have at least 2 non-ring-closing tree bonds
+			// (i.e., at least one non-ring-closing partner OTHER than this tree bond).
+			// Note: do NOT index `bonds` via `atoms[...].bondsInvolvedIndex` here because
+			// `generateTopologiesSubarrays()` sorts `bonds` in-place by molecule index!
+			const bool dihedralWasMatched =
+				(parentAt.getNonRingDegree() >= 2) &&
+				(childAt.getNonRingDegree() >= 2);
+
+			if (!dihedralWasMatched) {
+				const bBond& bb = bonds[BONDS_to_bonds[molIx][bIdx]];
+				const int parSlot = bb.getLocalBondCenterForAtom(parentNo);
+				// Ensure parent frame is already known (if parent is monovalent root, compute it via child first only if dihedralWasMatched, which is false here)
+				if (parentAt.getBC1Neighbor() < 0 && parentAt.getIsRoot()) {
+					// Monovalent root bonded to child whose only other bonds are ring-closing (e.g. root -> ring-head with 2 ring bonds):
+					// Root has 1 bond (BC0 = Identity in root), bond dihedral = 0 -> X_root_chiBC0 = T(d,0,0)*R(pi,Y),
+					// and chiBC0_in_child = R(pi, X), so root_X_child.R() = R(pi, Z), meaning G_X_root.R() = G_X_child.R() * R(pi, Z).
+					// Here child's (BC0, BC1) plane IS the only geometric reference for Kabsch, so Pass 1's G_X_atomOut[childNo] holds!
+					continue;
+				}
+				const SimTK::Transform G_X_parBC = calcDirectBondCenterFrameInGround(
+					parentNo, childNo, parSlot, flatPositions, G_X_atomOut);
+				// In Compound:
+				//   G_X_chiBC0.R() = G_X_parBC.R() * R(defaultDihedral=0, X) * R(pi, Y)
+				//   X_childAtom_chiBC0.R() = Rotation(BC0=(1,0,0), XAxis, BC1=(cos,-sin,0), YAxis) = R(pi, X)
+				//   => G_X_childAtom.R() = G_X_chiBC0.R() * (~R(pi, X)) = G_X_parBC.R() * R(pi, Y) * R(pi, X) = G_X_parBC.R() * R(pi, Z)
+				const SimTK::Rotation rotPiZ(SimTK::Pi, SimTK::ZAxis);
+				G_X_atomOut[childNo] = SimTK::Transform(G_X_parBC.R() * rotPiZ, flatPositions[childNo]);
+			}
+		}
+	}
+
+	// Pass 3: single-atom ions and monovalent atoms (valence == 1).
+	for (size_t a = 0; a < atoms.size(); ++a) {
+		const bSpecificAtom& at = atoms[a];
+		const int n0 = at.getBC0Neighbor();
+		const int n1 = at.getBC1Neighbor();
+		if (n0 < 0) {
+			G_X_atomOut[a] = SimTK::Transform(SimTK::Rotation(), flatPositions[a]);
+			continue;
+		}
+		if (n1 >= 0) {
+			continue;
+		}
+
+		const int p = n0;
+		const int molIx = at.getMoleculeIndex();
+		if (at.getIsRoot() && atoms[p].getNBonds() == 1) {
+			// Diatomic molecule: root atom has 1 bond (to child p), and child p also has 1 bond.
+			const SimTK::UnitVec3 dirBC0(flatPositions[p] - flatPositions[a]);
+			const SimTK::Vec3 refY = (std::abs(dirBC0[0]) < 0.9)
+				? SimTK::Vec3(1, 0, 0) : SimTK::Vec3(0, 1, 0);
+			G_X_atomOut[a] = SimTK::Transform(
+				SimTK::Rotation(dirBC0, SimTK::XAxis, refY, SimTK::YAxis),
+				flatPositions[a]);
+		} else if (!at.getIsRoot()) {
+			// Non-root monovalent child: find its bond to parent p to get parent's BC slot
+			int parBCSlot = 0;
+			const auto& molBonds = allBONDS[molIx];
+			for (size_t bIdx = 0; bIdx < molBonds.size(); ++bIdx) {
+				if ((molBonds[bIdx].first == static_cast<int>(a) && molBonds[bIdx].second == p) ||
+				    (molBonds[bIdx].first == p && molBonds[bIdx].second == static_cast<int>(a))) {
+					const bBond& bb = bonds[BONDS_to_bonds[molIx][bIdx]];
+					parBCSlot = bb.getLocalBondCenterForAtom(p);
+					break;
+				}
+			}
+			if (atoms[p].getBC1Neighbor() < 0 && atoms[p].getIsRoot()) {
+				const SimTK::UnitVec3 pDir(flatPositions[a] - flatPositions[p]);
+				const SimTK::Vec3 pRefY = (std::abs(pDir[0]) < 0.9)
+					? SimTK::Vec3(1, 0, 0) : SimTK::Vec3(0, 1, 0);
+				G_X_atomOut[p] = SimTK::Transform(
+					SimTK::Rotation(pDir, SimTK::XAxis, pRefY, SimTK::YAxis),
+					flatPositions[p]);
+			}
+			const SimTK::Transform G_X_parBC = calcDirectBondCenterFrameInGround(
+				p, static_cast<int>(a), parBCSlot, flatPositions, G_X_atomOut);
+			const SimTK::Rotation aboutFace(SimTK::Pi, SimTK::YAxis);
+			G_X_atomOut[a] = SimTK::Transform(G_X_parBC.R() * aboutFace, flatPositions[a]);
+		} else {
+			// Monovalent root bonded to a polyvalent child p:
+			const SimTK::Transform G_X_chiBC = calcDirectBondCenterFrameInGround(
+				p, static_cast<int>(a), 0, flatPositions, G_X_atomOut);
+			const SimTK::Rotation aboutFace(SimTK::Pi, SimTK::YAxis);
+			G_X_atomOut[a] = SimTK::Transform(G_X_chiBC.R() * aboutFace, flatPositions[a]);
+		}
+	}
+}
+
+/*!
+ * <!-- Compute a BondCenter's Ground frame directly from atoms + flat Cartesian coords -->
+*/
+SimTK::Transform Context::calcDirectBondCenterFrameInGround(
+	int atomAmberIx,
+	int partnerAmberIx,
+	int localBCSlot,
+	const std::vector<SimTK::Vec3>& flatPositions,
+	const std::vector<SimTK::Transform>& G_X_atom) const
+{
+	const SimTK::UnitVec3 xDir(flatPositions[partnerAmberIx] - flatPositions[atomAmberIx]);
+	const bSpecificAtom& at = atoms[atomAmberIx];
+
+	// Matches CompoundAtom::calcDefaultBondCenterFrameInAtomFrame:
+	//   slot 0 uses slot 1 as Y-reference; all slots >= 1 use slot 0 as Y-reference;
+	//   monovalent atoms fall back to atom's +Y axis.
+	const int refNeighbor = (localBCSlot == 0) ? at.getBC1Neighbor() : at.getBC0Neighbor();
+	const SimTK::Vec3 yRef = (refNeighbor >= 0 && refNeighbor != partnerAmberIx)
+		? (flatPositions[refNeighbor] - flatPositions[atomAmberIx])
+		: (G_X_atom[atomAmberIx].R() * SimTK::Vec3(0, 1, 0));
+
+	return SimTK::Transform(
+		SimTK::Rotation(xDir, SimTK::XAxis, yRef, SimTK::YAxis),
+		flatPositions[atomAmberIx]);
+}
+
+/*!
+ * <!-- Side-by-side verification of direct Cartesian<->BAT and direct Ground frames against Compound matchDefault* -->
+*/
+SimTK::Real Context::verifyDirectFramesAndBATParity(
+	const std::vector<std::vector<std::pair<bSpecificAtom *, SimTK::Vec3>>>& groupedLocations,
+	SimTK::Real tol) const
+{
+	std::vector<SimTK::Vec3> flatIn;
+	flattenAtomsLocations(groupedLocations, flatIn);
+
+	// 1. Verify Cartesian -> BAT -> Cartesian round-trip
+	std::vector<RootExternalPose> poses;
+	std::vector<std::vector<SimTK::Real>> bat;
+	std::vector<SimTK::Vec3> flatReconstructed;
+	cartesianToBAT(flatIn, poses, bat);
+	batToCartesian(poses, bat, flatReconstructed);
+
+	SimTK::Real maxBatCartErr = 0.0;
+	SimTK::Real maxOriginErr  = 0.0;
+	SimTK::Real maxRotErr     = 0.0;
+	SimTK::Real maxBCPosErr   = 0.0;
+	bool allOk = true;
+
+	for (size_t a = 0; a < atoms.size(); ++a) {
+		const SimTK::Real posErr = (flatReconstructed[a] - flatIn[a]).norm();
+		if (posErr > maxBatCartErr) {
+			maxBatCartErr = posErr;
+		}
+		if (posErr > tol) {
+			allOk = false;
+			std::cerr << "[verifyDirectFramesAndBATParity] MISMATCH BAT->Cart atom " << a
+			          << " err=" << posErr << " (tol=" << tol << ")" << std::endl;
+		}
+		assert((posErr <= tol) && "Context::verifyDirectFramesAndBATParity: BAT->Cartesian reconstruction mismatch");
+	}
+
+	// 2. Verify direct G_X_atom positions & polyvalent orientations + BondCenter transforms against Compound
+	std::vector<SimTK::Transform> directG_X_atom;
+	calcDirectAtomFramesInGround(flatIn, directG_X_atom);
+
+	for (size_t a = 0; a < atoms.size(); ++a) {
+		const int molIx = atoms[a].getMoleculeIndex();
+		Topology& topo = const_cast<Topology&>(topologies[molIx]);
+		const SimTK::Compound::AtomIndex cAIx = atoms[a].getCompoundAtomIndex();
+		const SimTK::Transform compoundG_X_atom =
+			topo.getTopLevelTransform() * topo.getTopTransform_FromMap(cAIx);
+
+		const SimTK::Real originErr = (directG_X_atom[a].p() - compoundG_X_atom.p()).norm();
+		if (originErr > maxOriginErr) {
+			maxOriginErr = originErr;
+		}
+		if (originErr > tol) {
+			allOk = false;
+			std::cerr << "[verifyDirectFramesAndBATParity] MISMATCH G_X_atom origin atom " << a
+			          << " err=" << originErr << " (tol=" << tol << ")" << std::endl;
+		}
+		assert((originErr <= tol) && "Context::verifyDirectFramesAndBATParity: G_X_atom origin mismatch");
+
+		if (atoms[a].getBC0Neighbor() >= 0 && atoms[a].getBC1Neighbor() >= 0) {
+			const SimTK::Mat33 Rdiff = (~compoundG_X_atom.R()) * directG_X_atom[a].R();
+			const SimTK::Real rotTraceErr = std::abs(3.0 - (Rdiff(0, 0) + Rdiff(1, 1) + Rdiff(2, 2)));
+			if (rotTraceErr > maxRotErr) {
+				maxRotErr = rotTraceErr;
+			}
+			if (rotTraceErr > 10.0 * tol) {
+				allOk = false;
+				const bSpecificAtom& at = atoms[a];
+				std::cerr << "[verifyDirectFramesAndBATParity] MISMATCH G_X_atom rotation atom " << a
+				          << " (" << at.getResidueName() << ":" << at.getInName()
+				          << ", nbonds=" << at.getNBonds()
+				          << ", nonRingDeg=" << at.getNonRingDegree()
+				          << ", isRoot=" << at.getIsRoot()
+				          << ", bc0=" << at.getBC0Neighbor()
+				          << ", bc1=" << at.getBC1Neighbor() << ")"
+				          << " traceErr=" << rotTraceErr
+				          << " Rdiff_diag=(" << Rdiff(0, 0) << "," << Rdiff(1, 1) << "," << Rdiff(2, 2) << ")"
+				          << std::endl;
+			}
+			assert((rotTraceErr <= 10.0 * tol) && "Context::verifyDirectFramesAndBATParity: G_X_atom rotation mismatch");
+		}
+	}
+
+	// 3. Verify relative BondCenter transforms used by Context::calc_XPF_XBM along tree bonds
+	const auto& allBONDS = internCoords.getBonds();
+	for (size_t molIx = 0; molIx < allBONDS.size(); ++molIx) {
+		Topology& topo = const_cast<Topology&>(topologies[molIx]);
+		const auto& molBonds = allBONDS[molIx];
+		for (size_t bIdx = 0; bIdx < molBonds.size(); ++bIdx) {
+			const int childNo  = molBonds[bIdx].first;
+			const int parentNo = molBonds[bIdx].second;
+			const bBond& bb    = bonds[BONDS_to_bonds[molIx][bIdx]];
+
+			const int parSlot = bb.getLocalBondCenterForAtom(parentNo);
+			const int chiSlot = bb.getLocalBondCenterForAtom(childNo);
+
+			const SimTK::Transform directG_X_parBC = calcDirectBondCenterFrameInGround(
+				parentNo, childNo, parSlot, flatIn, directG_X_atom);
+			const SimTK::Transform directG_X_chiBC = calcDirectBondCenterFrameInGround(
+				childNo, parentNo, chiSlot, flatIn, directG_X_atom);
+
+			const SimTK::Transform direct_parBC_chiBC = ~directG_X_parBC * directG_X_chiBC;
+			SimTK::Compound::AtomIndex child_cAIx  = atoms[childNo].getCompoundAtomIndex();
+			SimTK::Compound::AtomIndex parent_cAIx = atoms[parentNo].getCompoundAtomIndex();
+			const SimTK::Transform compound_parBC_chiBC =
+				topo.getDefaultBondCenterFrameInOtherBondCenterFrame(child_cAIx, parent_cAIx);
+
+			const SimTK::Real bcPosErr = (direct_parBC_chiBC.p() - compound_parBC_chiBC.p()).norm();
+			if (bcPosErr > maxBCPosErr) {
+				maxBCPosErr = bcPosErr;
+			}
+			if (bcPosErr > tol) {
+				allOk = false;
+				std::cerr << "[verifyDirectFramesAndBATParity] MISMATCH X_parBC_chiBC bond ("
+				          << parentNo << "->" << childNo << ") err=" << bcPosErr
+				          << " (tol=" << tol << ")" << std::endl;
+			}
+			assert((bcPosErr <= tol) && "Context::verifyDirectFramesAndBATParity: X_parentBC_childBC translation mismatch");
+		}
+	}
+
+	const SimTK::Real maxErr = std::max(
+		std::max(maxBatCartErr, maxOriginErr),
+		std::max(maxRotErr, maxBCPosErr));
+
+	if (allOk) {
+		std::cout << "[verifyDirectFramesAndBATParity] OK: reconstruction is correct"
+		          << " (atoms=" << atoms.size()
+		          << ", maxBatCartErr=" << maxBatCartErr
+		          << ", maxOriginErr=" << maxOriginErr
+		          << ", maxRotTraceErr=" << maxRotErr
+		          << ", maxBCPosErr=" << maxBCPosErr << ")"
+		          << std::endl << std::flush;
+	} else {
+		std::cout << "[verifyDirectFramesAndBATParity] FAILED: reconstruction mismatch"
+		          << " (maxBatCartErr=" << maxBatCartErr
+		          << ", maxOriginErr=" << maxOriginErr
+		          << ", maxRotTraceErr=" << maxRotErr
+		          << ", maxBCPosErr=" << maxBCPosErr << ")"
+		          << std::endl << std::flush;
+	}
+
+	return maxErr;
 }
 
 // ---------------------------------------------------------------------------

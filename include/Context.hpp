@@ -482,6 +482,16 @@ public:
 		const SimTK::State& someState
 	);
 
+	std::vector<SimTK::Transform>
+	calc_XPF_XBM_Direct(
+		int wIx,
+		Topology& topology,
+		int childAmberIx,
+		int parentAmberIx,
+		const bBond& bond,
+		SimTK::BondMobility::Mobility mobility
+	) const;
+
 	SimTK::State&
 	setAtoms_SP_NEW(
 		int destWIx,
@@ -1159,6 +1169,40 @@ public:
 	*/
 	void PrintZMatrixTableAndBAT() const;
 
+	struct RootExternalPose {
+		SimTK::Vec3 r0 = SimTK::Vec3(0);
+		SimTK::Rotation R0;
+	};
+
+	void flattenAtomsLocations(
+		const std::vector<std::vector<std::pair<bSpecificAtom *, SimTK::Vec3>>>& groupedLocations,
+		std::vector<SimTK::Vec3>& flatPositionsOut) const;
+
+	void cartesianToBAT(
+		const std::vector<SimTK::Vec3>& flatPositions,
+		std::vector<RootExternalPose>& rootPosesOut,
+		std::vector<std::vector<SimTK::Real>>& batOut) const;
+
+	void batToCartesian(
+		const std::vector<RootExternalPose>& rootPoses,
+		const std::vector<std::vector<SimTK::Real>>& batIn,
+		std::vector<SimTK::Vec3>& flatPositionsOut) const;
+
+	void calcDirectAtomFramesInGround(
+		const std::vector<SimTK::Vec3>& flatPositions,
+		std::vector<SimTK::Transform>& G_X_atomOut) const;
+
+	SimTK::Transform calcDirectBondCenterFrameInGround(
+		int atomAmberIx,
+		int partnerAmberIx,
+		int localBCSlot,
+		const std::vector<SimTK::Vec3>& flatPositions,
+		const std::vector<SimTK::Transform>& G_X_atom) const;
+
+	SimTK::Real verifyDirectFramesAndBATParity(
+		const std::vector<std::vector<std::pair<bSpecificAtom *, SimTK::Vec3>>>& groupedLocations,
+		SimTK::Real tol = 1e-6) const;
+
 
 private:
 
@@ -1175,6 +1219,9 @@ private:
 
 	std::vector<std::vector<int>> zMatrixTable;
 	std::vector<std::vector<SimTK::Real>> zMatrixBAT;
+	std::vector<RootExternalPose> rootExternalPoses;
+	std::vector<SimTK::Vec3> directFlatPositions;
+	std::vector<SimTK::Transform> directAtomFramesInGround;
 	std::vector<SimTK::Vec3> atomLocations;
 	std::vector<unsigned char> hasAtomLocation;
 

@@ -457,6 +457,13 @@ public:
 		SimTK::Vec3* locs);
 
 	void
+	setAtoms_Direct_FramesAndLocsInMobods(
+		int topoIx,
+		const std::vector<SimTK::Vec3>& flatPositions,
+		const std::vector<SimTK::Transform>& directG_X_atom,
+		SimTK::Vec3* locs);
+
+	void
 	setAtoms_SetDuMMStations(
 		int topoIx,
 		SimTK::Vec3* locs

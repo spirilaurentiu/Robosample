@@ -3118,6 +3118,46 @@ void World::setAtoms_Compound_FramesAndLocsInMobods(
 }
 
 /*!
+ * <!-- Direct replacement for setAtoms_Compound_FramesAndLocsInMobods without Compound::matchDefault* -->
+*/
+void World::setAtoms_Direct_FramesAndLocsInMobods(
+	int topoIx,
+	const std::vector<SimTK::Vec3>& flatPositions,
+	const std::vector<SimTK::Transform>& directG_X_atom,
+	SimTK::Vec3* locs
+)
+{
+	Topology& currTopology = (*topologies)[topoIx];
+	int currNAtoms = currTopology.getNumAtoms();
+
+	for (SimTK::Compound::AtomIndex cAIx(0); cAIx < currNAtoms; ++cAIx) {
+		const SimTK::Vec3& locInMobod =
+			currTopology.getAtomLocationInMobilizedBodyFrameThroughDumm(
+				cAIx, *forceField);
+
+		if (locInMobod == 0) {
+			locs[int(cAIx)] = SimTK::Vec3(0);
+		} else {
+			SimTK::MobilizedBodyIndex mbx =
+				currTopology.getAtomMobilizedBodyIndexThroughDumm(cAIx, *forceField);
+
+			const std::pair<int, SimTK::Compound::AtomIndex>& topoRootAtomPair = getMobodRootAtomIndex(mbx);
+			SimTK::Compound::AtomIndex mobodRootAIx = topoRootAtomPair.second;
+
+			const int rootAmberIx  = currTopology.getNumber(mobodRootAIx);
+			const int childAmberIx = currTopology.getNumber(cAIx);
+
+			const SimTK::Transform& G_X_root = directG_X_atom[rootAmberIx];
+			const SimTK::Vec3& G_vchild      = flatPositions[childAmberIx];
+
+			SimTK::Transform root_X_child = alignFlipAndTranslateFrameAlongXAxis(G_X_root, G_vchild);
+			currTopology.bsetFrameInMobilizedBodyFrame(cAIx, root_X_child);
+			locs[int(cAIx)] = root_X_child.p();
+		}
+	}
+}
+
+/*!
  * <!--  -->
 */
 void World::setAtoms_SetDuMMStations(

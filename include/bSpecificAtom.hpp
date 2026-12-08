@@ -141,6 +141,18 @@ public:
     const SimTK::DuMM::AtomIndex& getDuMMAtomIndex(void){return this->dAIx;}
     SimTK::DuMM::AtomIndex updDuMMAtomIndex(void) const {return this->dAIx;}
 
+    void recordBondCenterPartner(int slot0Based, int partnerAmberIx) {
+        if (slot0Based == 0) {
+            bc0Neighbor = partnerAmberIx;
+        } else if (slot0Based == 1) {
+            bc1Neighbor = partnerAmberIx;
+        }
+    }
+    int getBC0Neighbor() const { return bc0Neighbor; }
+    int getBC1Neighbor() const { return bc1Neighbor; }
+    void incrNonRingDegree() { ++nonRingDegree; }
+    int getNonRingDegree() const { return nonRingDegree; }
+
 
     // End of interface
     /**@}**/
@@ -170,8 +182,11 @@ private:
     //int nbonds = std::numeric_limits<int>::min(); // SP_OLD
     std::size_t nbonds = 0; // SP_NEW
     std::size_t freebonds = std::numeric_limits<std::size_t>::min();
-    int number = std::numeric_limits<int>::min(); // amber index
+	int number = std::numeric_limits<int>::min(); // amber index
     int parentNumber = std::numeric_limits<int>::min(); // amber index of parent atom
+    int bc0Neighbor = -1; // amber index of neighbor assigned to local BondCenter 0 ("bond1")
+    int bc1Neighbor = -1; // amber index of neighbor assigned to local BondCenter 1 ("bond2")
+    int nonRingDegree = 0; // number of non-ring-closing tree bonds incident to this atom
     int atomicNumber = std::numeric_limits<int>::min(); // atomic number
     //int visited = std::numeric_limits<int>::min(); // SP_OLD
     int visited = 0; // SP_NEW
