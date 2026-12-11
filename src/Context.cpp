@@ -7706,9 +7706,7 @@ Context::setAtoms_XPF_XBM( int wIx){
  * <!--  -->
 */
 SimTK::State&
-Context::setAtoms_MassProperties(
-	int wIx
-)
+Context::setAtoms_MassProperties(int wIx)
 {
 	SimTK::State& someState = worlds[wIx].integ->updAdvancedState();
 	

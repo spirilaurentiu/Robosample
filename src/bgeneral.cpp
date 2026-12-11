@@ -487,6 +487,7 @@ bool IsTheSameTorsion(const std::vector<SimTK::DuMM::AtomClassIndex>& tar, const
  * in G return another frame F2 with origin in v1, align along F1 v1 vector
  * with the X axis and pointing towards F1
  */
+ /*
 SimTK::Transform alignFlipAndTranslateFrameAlongXAxis(SimTK::Transform G_X_F1, SimTK::Vec3 G_v1)
 {
 
@@ -523,6 +524,21 @@ SimTK::Transform alignFlipAndTranslateFrameAlongXAxis(SimTK::Transform G_X_F1, S
 
     return F1_X_F3;
 
+}
+*/
+
+// Simbody's two vector's Rotation
+SimTK::Transform alignFlipAndTranslateFrameAlongXAxis(SimTK::Transform G_X_F1, SimTK::Vec3 G_v1)
+{
+    const SimTK::Vec3 F1_F1v1 = ~(G_X_F1.R()) * (G_v1 - G_X_F1.p());
+    const SimTK::Real len = F1_F1v1.norm();
+    if (len <= SimTK::SignificantReal) {
+        return SimTK::Transform(SimTK::Rotation(SimTK::Pi, SimTK::YAxis), F1_F1v1);
+    }
+
+    const SimTK::UnitVec3 xAxis(-F1_F1v1 / len, true);
+    const SimTK::Rotation R_F1_F3(xAxis, SimTK::XAxis, SimTK::Vec3(1, 0, 0), SimTK::YAxis);
+    return SimTK::Transform(R_F1_F3, F1_F1v1);
 }
 
 /*
