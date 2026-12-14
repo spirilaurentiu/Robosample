@@ -1038,362 +1038,320 @@ std::tuple<OpenMM::Vec3, OpenMM::Vec3, OpenMM::Vec3> computePeriodicBoxVectors_C
 
 
 
-/*! __refOMM__ <!-- Initialize OpenMM --> */
+/*! __refOMM__ <!-- Initialize the single shared OpenMM System + Context owned by Robosample::Context --> */
 std::string Context::OMMRef_initialize(void)
 {
-		// TODO DELETE
-		std::vector<OpenMM::Vec3> NonbondAtomsPositionsCache = std::vector<OpenMM::Vec3>(atoms.size());
-		std::vector<OpenMM::Vec3> PositionsCache = std::vector<OpenMM::Vec3>(atoms.size());
-	
-		// Allocate OpenMM forces
-		ommNonbondedForce = std::make_unique<OpenMM::NonbondedForce>();
-		//auto ommGBSAOBCForce = std::make_unique<OpenMM::GBSAOBCForce>(); // TODO
-		ommHarmonicBondStretch = std::make_unique<OpenMM::HarmonicBondForce>();
-		ommHarmonicAngleForce = std::make_unique<OpenMM::HarmonicAngleForce>();
-		ommPeriodicTorsionForce = std::make_unique<OpenMM::PeriodicTorsionForce>();
+	// Idempotent: reuse the single shared OpenMM::Context once created
+	if (openMMContext) {
+		return openMMContext->getPlatform().getName();
+	}
 
-		// Instantiate the thermostat with adjusted temperature
-		//Real temperature = 300.0;
-		//if(dumm->wantOpenMMIntegration){temperature = dumm->temperature;}
-		openMMThermostat = std::make_unique<OpenMM::AndersenThermostat>(300.0, 1);
-		openMMThermostat->setRandomNumberSeed(seed);
-	
-		// Allocate OpenMM system and add particles to it
-		openMMSystem = std::make_unique<OpenMM::System>();
+	ommPositionsBuffer.assign(atoms.size(), OpenMM::Vec3(0, 0, 0));
 
-                    // ----------------------------------------------
-                    // PBC - Periodic Boundary Conditions __begin__
-                    // ----------------------------------------------
-                    #ifdef __PBC__ // _pbc_
+	// Scale factors (Amber default vs uniform globalForceFieldScaleFactor)
+	const SimTK::Real bondScale     = useAmberForceFieldScaleFactors ? SimTK::Real(1.0) : globalForceFieldScaleFactor;
+	const SimTK::Real angleScale    = useAmberForceFieldScaleFactors ? SimTK::Real(1.0) : globalForceFieldScaleFactor;
+	const SimTK::Real torsionScale  = useAmberForceFieldScaleFactors ? SimTK::Real(1.0) : globalForceFieldScaleFactor;
+	const SimTK::Real coulombScale  = useAmberForceFieldScaleFactors ? SimTK::Real(1.0) : globalForceFieldScaleFactor;
+	const SimTK::Real vdwScale      = useAmberForceFieldScaleFactors ? vdwGlobalScaleFactor : globalForceFieldScaleFactor;
+	const SimTK::Real coulomb14     = useAmberForceFieldScaleFactors ? SimTK::Real(0.8333333333) : globalForceFieldScaleFactor;
+	const SimTK::Real vdw14         = useAmberForceFieldScaleFactors ? SimTK::Real(0.5) : globalForceFieldScaleFactor;
 
-						PBC_angle_alpha = 1.5708;
-						PBC_angle_beta = 1.5708;
-						PBC_angle_gamma = 1.5708;
+	// Allocate OpenMM forces
+	ommNonbondedForce       = std::make_unique<OpenMM::NonbondedForce>();
+	ommHarmonicBondStretch  = std::make_unique<OpenMM::HarmonicBondForce>();
+	ommHarmonicAngleForce   = std::make_unique<OpenMM::HarmonicAngleForce>();
+	ommPeriodicTorsionForce = std::make_unique<OpenMM::PeriodicTorsionForce>();
 
-						PBC_boxLength_X = 10;
-						PBC_boxLength_Y = 10;
-						PBC_boxLength_Z = 10;
+	const SimTK::Real initTemp = (tempIni > 0) ? tempIni : SimTK::Real(300.0);
+	openMMThermostat = std::make_unique<OpenMM::AndersenThermostat>(initTemp, 1.0);
+	openMMThermostat->setRandomNumberSeed(seed);
+	openMMThermostat_ptr = openMMThermostat.get();
 
-						auto periodicBoxVectors = computePeriodicBoxVectors_Context(
-							PBC_boxLength_X, PBC_boxLength_Y, PBC_boxLength_Z,
-							PBC_angle_alpha, PBC_angle_beta, PBC_angle_gamma);
+	// Allocate OpenMM system and add particles in canonical Amber order (0 .. atoms.size()-1)
+	openMMSystem = std::make_unique<OpenMM::System>();
 
-						OpenMM::Vec3 pbcVector_X = std::get<0>(periodicBoxVectors);
-						OpenMM::Vec3 pbcVector_Y = std::get<1>(periodicBoxVectors);
-						OpenMM::Vec3 pbcVector_Z = std::get<2>(periodicBoxVectors);
-
-						openMMSystem->setDefaultPeriodicBoxVectors(pbcVector_X, pbcVector_Y, pbcVector_Z);
-
-					# endif
-					// ----------------------------------------------
-					// PBC - Periodic Boundary Conditions __end__
-					// ----------------------------------------------		
-
-
-		for (auto atom : atoms) {
-			openMMSystem->addParticle(atom.getMass());
-			//tracerefOMM("System added particle with mass " << atom.getMass());
+	if (nonbondedMethod > 1) {
+		if (!IfBox) {
+			throw std::runtime_error("Context::OMMRef_initialize: periodic nonbonded method requires PBC box dimensions.");
 		}
-	
-		// Nonbonded forces
-		ommNonbondedForce->setNonbondedMethod( OpenMM::NonbondedForce::NonbondedMethod( nonbondedMethod ) );
-		std::cout<<"Context::OMMRef_initialize setNonbondedMethod "<<nonbondedMethod<<std::endl<<std::flush;
-		ommNonbondedForce->setCutoffDistance( nonbondedCutoff );
-		// nonbondedForce->setUseSwitchingFunction( 0 );
+		auto periodicBoxVectors = computePeriodicBoxVectors_Context(
+			PBC_boxLength_X, PBC_boxLength_Y, PBC_boxLength_Z,
+			PBC_angle_alpha, PBC_angle_beta, PBC_angle_gamma);
+		openMMSystem->setDefaultPeriodicBoxVectors(
+			std::get<0>(periodicBoxVectors),
+			std::get<1>(periodicBoxVectors),
+			std::get<2>(periodicBoxVectors));
+	}
 
-		// Scale charges by sqrt of scale factor so that products of charges 
-		// scale linearly.
-		const Real sqrtCoulombScale = std::sqrt(1.0);
+	for (const auto& atom : atoms) {
+		openMMSystem->addParticle(atom.getMass());
+	}
 
-		// TOPOLOGY: ADD ATOMS
-		int aCnt = -1;
-		for (auto atom : atoms){   
-			aCnt++;
-			SimTK::Real charge = atom.getCharge();
-			const SimTK::Real sigma = 2.0 * (atom.getVdwRadius() / 10.0) * DuMM::Radius2Sigma;
-			const SimTK::Real wellDepth = atom.getLJWellDepth() * 4.184;
-
-			ommNonbondedForce->addParticle(sqrtCoulombScale*charge, sigma, vdwGlobalScaleFactor*wellDepth);
-			// std::cout << "OMMRef_initialize added particle "
-			// 	<< aCnt <<" " << sqrtCoulombScale <<" "
-			// 	<< charge <<" " << sigma <<" " 
-			// 	<< vdwGlobalScaleFactor <<" " << wellDepth <<" "
-			// 	<< std::endl;			
+	// Register rigid distance constraints BEFORE creating OpenMM::Context,
+	// and record constrained pairs so their redundant harmonic stretches are skipped.
+	std::map<std::pair<int, int>, double> constrainedPairs;
+	for (const auto& bond : bonds) {
+		if (!bond.isConstrained()) {
+			continue;
 		}
-
-		// TOPOLOGY: ADD BONDS (1-2)
-		std::vector< std::pair<int, int> > ommBonds;
-		for (auto bond : bonds) {
-			ommBonds.emplace_back(std::make_pair(bond.i, bond.j));
+		if (bond.i < 0 || bond.j < 0 ||
+		    static_cast<size_t>(bond.i) >= atoms.size() ||
+		    static_cast<size_t>(bond.j) >= atoms.size() ||
+		    bond.i == bond.j) {
+			throw std::invalid_argument("Context::OMMRef_initialize: invalid constrained atom pair");
 		}
-
-		// Register all the 1-2 bonds between nonbond atoms for scaling.
-		// World::setAmberForceFieldScaleFactors(0.0, 0.0, 0.5, 1.0, 0.0, 0.0, 0.8333333333, 1.0);
-		ommNonbondedForce->createExceptionsFromBonds(ommBonds, 0.8333333333, 0.5);
-	
-		// GBSA
-		// When it is called for the i'th time, it specifies the parameters for the i'th particle.
-		//ommGBSAOBCForce->setSolventDielectric(80.0);
-		//ommGBSAOBCForce->setSoluteDielectric(1.0);
-		// Watch the units here. OpenMM works exclusively in MD (nm, kJ/mol). 
-		// CPU GBSA uses Angstrom, kCal/mol.
-		// for (auto atom : atoms) {
-		// 	SimTK::Real charge = atom.getCharge();
-		// 	getGbsaRadii(int numberOfAtoms, const int* atomicNumber, 
-		// 				const int* numberOfCovalentPartners, 
-		// 				const int* atomicNumberOfHCovalentPartner, 
-		// 				RealOpenMM* gbsaRadii);
-		// 	ommGBSAOBCForce.addParticle((worlds[0].forceField)->gbsaAtomicPartialCharges[nax],
-		// 								(worlds[0].forceField)->gbsaRadii[nax]*OpenMM::NmPerAngstrom,
-		// 								(worlds[0].forceField)->gbsaObcScaleFactors[nax]); 
-		// }
-		//// System takes over heap ownership of the force.
-		//openMMSystem.addForce(ommGBSAOBCForce.get());
-		//ommGBSAOBCForce.release();
-				
-		// FORCES: ADD BONDS (1-2)
-		for (auto bond : bonds) {
-			SimTK::Real bondEquil = bond.getForceEquil() * DuMM::Ang2Nm;
-			SimTK::Real bondK = bond.getForceK() * 2.0 * DuMM::Kcal2KJ/square(DuMM::Ang2Nm);
-
-			// Ang and KcalPerAngstrom2
-			ommHarmonicBondStretch->addBond(bond.i, bond.j,
-									bondEquil , // * OpenMM::NmPerAngstrom,
-									bondK ); // * OpenMM::KJPerKcal OR * OpenMM::AngstromsPerNm * OpenMM::AngstromsPerNm);
-			
-			// std::cout << "OMMRef_initialize addBond: " << bond.i <<" " << bond.j <<" "
-			// 	<< bondEquil <<" " << bondK
-			// 	<< std::endl;
-		} // _end_ bonds
-
-		// FORCES: ADD ANGLES (1-2-3)
-		for (auto dummAngle : dummAngles) {
-			const int a1num = dummAngle.first;
-			const int a2num = dummAngle.second;
-			const int a3num = dummAngle.third;
-
-			SimTK::Real theta0 = dummAngle.equil * DuMM::Deg2Rad;
-			SimTK::Real forceKt = dummAngle.k * DuMM::Kcal2KJ * 2.0;
-
-			// degreess and kcal/rad2 ??
-			ommHarmonicAngleForce->addAngle(a1num, a2num, a3num,
-								theta0,
-								forceKt);
-			
-			// std::cout << "OMMRef_initialize addAngle: " << a1num <<" " << a2num <<" "<< a3num
-			// 	<<" "<< theta0 <<" "<< forceKt
-			// 	<< std::endl;
-		} // _end_ angles
-
-		// FORCES: ADD DIHEDRALS (1-2-3-4)
-		for (auto dummTorsion : dummTorsions) {
-
-			const int a1num = dummTorsion.first;
-			const int a2num = dummTorsion.second;
-			const int a3num = dummTorsion.third;
-			const int a4num = dummTorsion.fourth;
-			
-			for(int pIx = 0; pIx < dummTorsion.period.size(); pIx++){
-
-				int periodicity = dummTorsion.period[pIx];
-				double phase = dummTorsion.phase[pIx] * DuMM::Deg2Rad;
-				double forceKt = dummTorsion.k[pIx] * DuMM::Kcal2KJ;
-
-				// std::cout << "OMMRef_initialize addTorsion: " << a1num <<" " << a2num <<" "<< a3num <<" "<< a4num
-				// 	<<" "<< periodicity <<" "<< phase <<" "<< forceKt
-				// 	<< std::endl;
-
-				if(!dummTorsion.improper){
-					ommPeriodicTorsionForce->addTorsion(a1num, a2num, a3num, a4num,
-						periodicity,
-						phase,
-						forceKt); 
-				}else{
-					ommPeriodicTorsionForce->addTorsion(a1num, a2num, a3num, a4num,
-						periodicity,
-						phase,
-						forceKt);
-				}
+		const double distNm = bond.getForceEquil() * DuMM::Ang2Nm;
+		if (!std::isfinite(distNm) || distNm <= 0.0) {
+			throw std::invalid_argument("Context::OMMRef_initialize: non-positive or non-finite constraint distance");
+		}
+		const auto pairKey = std::minmax(bond.i, bond.j);
+		auto existing = constrainedPairs.find(pairKey);
+		if (existing != constrainedPairs.end()) {
+			if (std::abs(existing->second - distNm) > 1e-12) {
+				throw std::invalid_argument("Context::OMMRef_initialize: conflicting duplicate constraint distance");
 			}
-                                                      
-		} // _end_ dihedrals
+			continue;
+		}
+		constrainedPairs.emplace(pairKey, distNm);
+		openMMSystem->addConstraint(bond.i, bond.j, distNm);
+	}
 
-		openMMSystem->addForce(ommHarmonicBondStretch.get()); ommHarmonicBondStretch.release();
-		openMMSystem->addForce(ommHarmonicAngleForce.get()); ommHarmonicAngleForce.release();
-		openMMSystem->addForce(ommPeriodicTorsionForce.get()); ommPeriodicTorsionForce.release();
-		openMMSystem->addForce(ommNonbondedForce.get()); ommNonbondedForce.release();
-		// _end_ Add bonded forces
+	// Nonbonded forces
+	ommNonbondedForce->setNonbondedMethod(OpenMM::NonbondedForce::NonbondedMethod(nonbondedMethod));
+	std::cout << "Context::OMMRef_initialize setNonbondedMethod " << nonbondedMethod << std::endl << std::flush;
+	ommNonbondedForce->setCutoffDistance(nonbondedCutoff);
 
-		// Get the thermostat
-		openMMSystem->addForce(openMMThermostat.get()); openMMThermostat.release();
-		
-		// Get the integrator
-		openMMIntegrator = std::make_unique<OpenMM::VerletIntegrator>(0.0007); // TODO should release?
-		
-    // Get the platform
-    // By default, OpenMM builds a .so for each platform (CPU, OpenCL and CUDA)
-    // When loading that .so, two functions get called
-    // 1. registerPlatform() which does what you see below
-    // 2. registerKernelFactories() which is used for Drude, Pme, Rpmd and other plugins (which we do not need as of right now)
+	const Real sqrtCoulombScale = std::sqrt(coulombScale);
+	for (const auto& atom : atoms) {
+		const SimTK::Real charge    = atom.getCharge();
+		const SimTK::Real sigma     = 2.0 * (atom.getVdwRadius() / 10.0) * DuMM::Radius2Sigma;
+		const SimTK::Real wellDepth = atom.getLJWellDepth() * 4.184;
+		ommNonbondedForce->addParticle(sqrtCoulombScale * charge, sigma, vdwScale * wellDepth);
+	}
+
+	std::vector<std::pair<int, int>> ommBonds;
+	ommBonds.reserve(bonds.size());
+	for (const auto& bond : bonds) {
+		ommBonds.emplace_back(bond.i, bond.j);
+	}
+	ommNonbondedForce->createExceptionsFromBonds(ommBonds, coulomb14, vdw14);
+
+	// Implicit solvent GBSA-OBC (when enabled)
+	if (gbsaGlobalScaleFactor != 0.0) {
+		const int numAtoms = static_cast<int>(atoms.size());
+		std::vector<int> atomicNumbers(numAtoms, 0);
+		std::vector<int> numCovPartners(numAtoms, 0);
+		std::vector<int> hCovPartnerAtomicNum(numAtoms, -1);
+		std::vector<RealOpenMM> obcScaleFactors(numAtoms, 0);
+		std::vector<RealOpenMM> gbsaRadii(numAtoms, 0);
+
+		for (int a = 0; a < numAtoms; ++a) {
+			atomicNumbers[a]  = atoms[a].getAtomicNumber();
+			numCovPartners[a] = atoms[a].getNBonds();
+			if (atoms[a].getNBonds() == 1 && !atoms[a].neighborsIndex.empty()) {
+				hCovPartnerAtomicNum[a] = atoms[atoms[a].neighborsIndex[0]].getAtomicNumber();
+			}
+		}
+
+		if (getObcScaleFactors(numAtoms, atomicNumbers.data(), obcScaleFactors.data()) != 0 ||
+		    getGbsaRadii(numAtoms, atomicNumbers.data(), numCovPartners.data(),
+		                 hCovPartnerAtomicNum.data(), gbsaRadii.data()) != 0) {
+			throw std::runtime_error("Context::OMMRef_initialize: failed to compute GBSA-OBC radii/scale factors.");
+		}
+
+		ommGBSAOBCForce = std::make_unique<OpenMM::GBSAOBCForce>();
+		ommGBSAOBCForce->setSolventDielectric(80.0);
+		ommGBSAOBCForce->setSoluteDielectric(1.0);
+		for (int a = 0; a < numAtoms; ++a) {
+			ommGBSAOBCForce->addParticle(
+				atoms[a].getCharge(),
+				gbsaRadii[a] * OpenMM::NmPerAngstrom,
+				obcScaleFactors[a]);
+		}
+		openMMSystem->addForce(ommGBSAOBCForce.release());
+	}
+
+	// Harmonic bond stretches (skipping constrained pairs)
+	if (bondScale != 0.0) {
+		for (const auto& bond : bonds) {
+			if (!constrainedPairs.empty() &&
+			    constrainedPairs.count(std::minmax(bond.i, bond.j)) != 0) {
+				continue;
+			}
+			const SimTK::Real bondEquil = bond.getForceEquil() * DuMM::Ang2Nm;
+			const SimTK::Real bondK = bondScale * bond.getForceK() * 2.0 * DuMM::Kcal2KJ / square(DuMM::Ang2Nm);
+			ommHarmonicBondStretch->addBond(bond.i, bond.j, bondEquil, bondK);
+		}
+	}
+
+	// Harmonic angles (skipping zero-k synthesized bends)
+	if (angleScale != 0.0) {
+		for (const auto& dummAngle : dummAngles) {
+			if (dummAngle.k == 0.0) {
+				continue;
+			}
+			const SimTK::Real theta0  = dummAngle.equil * DuMM::Deg2Rad;
+			const SimTK::Real forceKt = angleScale * dummAngle.k * DuMM::Kcal2KJ * 2.0;
+			ommHarmonicAngleForce->addAngle(
+				dummAngle.first, dummAngle.second, dummAngle.third, theta0, forceKt);
+		}
+	}
+
+	// Periodic torsions (proper & improper)
+	if (torsionScale != 0.0) {
+		for (const auto& dummTorsion : dummTorsions) {
+			for (size_t pIx = 0; pIx < dummTorsion.period.size(); ++pIx) {
+				const int periodicity = dummTorsion.period[pIx];
+				const double phase    = dummTorsion.phase[pIx] * DuMM::Deg2Rad;
+				const double forceKt  = torsionScale * dummTorsion.k[pIx] * DuMM::Kcal2KJ;
+				ommPeriodicTorsionForce->addTorsion(
+					dummTorsion.first, dummTorsion.second, dummTorsion.third, dummTorsion.fourth,
+					periodicity, phase, forceKt);
+			}
+		}
+	}
+
+	openMMSystem->addForce(ommHarmonicBondStretch.release());
+	openMMSystem->addForce(ommHarmonicAngleForce.release());
+	openMMSystem->addForce(ommPeriodicTorsionForce.release());
+	openMMSystem->addForce(ommNonbondedForce.release());
+	openMMSystem->addForce(openMMThermostat.release());
+
+	// Shared Verlet integrator (step size is updated dynamically per OMMVV world)
+	openMMIntegrator = std::make_unique<OpenMM::VerletIntegrator>(0.0007);
+
 	#if OPENMM_PLATFORM_CPU
-    // if(OpenMM::Platform::getNumPlatforms() == 1)
-    {
-        platform = std::make_unique<OpenMM::CpuPlatform>();
-        OpenMM::Platform::registerPlatform(platform.get());
-        platform.release();
-    }
-    constexpr auto PLATFORM_NAME = "CPU";
-
+	constexpr auto PLATFORM_NAME = "CPU";
+	try {
+		OpenMM::Platform::getPlatformByName(PLATFORM_NAME);
+	} catch (...) {
+		platform = std::make_unique<OpenMM::CpuPlatform>();
+		OpenMM::Platform::registerPlatform(platform.release());
+	}
 	#elif OPENMM_PLATFORM_CUDA
-    // if(OpenMM::Platform::getNumPlatforms() == 1)
-    {
-        platform = std::make_unique<OpenMM::CudaPlatform>();
-        OpenMM::Platform::registerPlatform(platform.get());
-        platform.release();
-    }
-    constexpr auto PLATFORM_NAME = "CUDA";
-
+	constexpr auto PLATFORM_NAME = "CUDA";
+	try {
+		OpenMM::Platform::getPlatformByName(PLATFORM_NAME);
+	} catch (...) {
+		platform = std::make_unique<OpenMM::CudaPlatform>();
+		OpenMM::Platform::registerPlatform(platform.release());
+	}
 	#elif OPENMM_PLATFORM_OPENCL
-    // if(OpenMM::Platform::getNumPlatforms() == 1)
-    {
-        platform = std::make_unique<OpenMM::OpenCLPlatform>();
-        OpenMM::Platform::registerPlatform(platform.get());
-        platform.release();
-    }
-    constexpr auto PLATFORM_NAME = "OpenCL";
-    
+	constexpr auto PLATFORM_NAME = "OpenCL";
+	try {
+		OpenMM::Platform::getPlatformByName(PLATFORM_NAME);
+	} catch (...) {
+		platform = std::make_unique<OpenMM::OpenCLPlatform>();
+		OpenMM::Platform::registerPlatform(platform.release());
+	}
 	#endif
 
 	bool allowReferencePlatform = true;
-    // CREATE OPENMM CONTEXT based on PLATFORM
-    try {
-        auto& platform = OpenMM::Platform::getPlatformByName(PLATFORM_NAME);
-        openMMContext = std::make_unique<OpenMM::Context>(*openMMSystem, *openMMIntegrator, platform);
-        const double speed = openMMContext->getPlatform().getSpeed();
+	try {
+		auto& plat = OpenMM::Platform::getPlatformByName(PLATFORM_NAME);
+		openMMContext = std::make_unique<OpenMM::Context>(*openMMSystem, *openMMIntegrator, plat);
+		const double speed = openMMContext->getPlatform().getSpeed();
 
-        if (speed <= 1 && !allowReferencePlatform) {
-            std::cout << "ERROR: OpenMM not used: best available platform was " << PLATFORM_NAME << " with relative speed " << speed << std::endl;
-            std::cout << "ERROR: Call setAllowOpenMMReference() if you want to use this anyway." << std::endl;
-            return "";
-        }
-
-        std::cout << "NOTE: Created OpenMM context with " << PLATFORM_NAME << " platform with relative speed " << speed << std::endl;
-
-
-    } catch (const std::exception& e) {
-        // Could not create this platform so log and try the next one
-        std::cout << "ERROR: OpenMM error during initialization: " << e.what() << std::endl;
-        return "";
-    }
-
-    std::cout << "Robosample Context reference OpenMM loaded " << openMMContext->getPlatform().getName() << std::endl;
-
-
-////////////////////////////////////////////////////////////////////////////////
-if("checkPotential"){
-	std::vector<OpenMM::Vec3> atomsPositions = std::vector<OpenMM::Vec3>(atoms.size());
-	int aCnt = -1;
-	for (auto atom : atoms){
-		aCnt++;
-		atomsPositions[aCnt] = OpenMM::Vec3(atom.getX(), atom.getY(), atom.getZ());
+		if (speed <= 1 && !allowReferencePlatform) {
+			std::cout << "ERROR: OpenMM not used: best available platform was " << PLATFORM_NAME << " with relative speed " << speed << std::endl;
+			return "";
+		}
+		std::cout << "NOTE: Created single shared OpenMM context with " << PLATFORM_NAME << " platform (relative speed " << speed << ")" << std::endl;
+	} catch (const std::exception& e) {
+		std::cout << "ERROR: OpenMM error during initialization: " << e.what() << std::endl;
+		return "";
 	}
-	openMMContext->setPositions(atomsPositions);
-	OpenMM::State openMMState = openMMContext->getState(
-		(true?OpenMM::State::Forces:0) | (true?OpenMM::State::Energy:0)
-	);
+
+	// Pre-warm Force + Energy kernels upfront so CUDA compiles them during setup rather than first sample
+	for (size_t a = 0; a < atoms.size(); ++a) {
+		ommPositionsBuffer[a] = OpenMM::Vec3(atoms[a].getX(), atoms[a].getY(), atoms[a].getZ());
+	}
+	openMMContext->setPositions(ommPositionsBuffer);
+	openMMState = openMMContext->getState(OpenMM::State::Forces | OpenMM::State::Energy);
 	std::cout << "\nROBO_OpenMM POTENTIAL " << openMMState.getPotentialEnergy() << std::endl << std::flush;
+
+	return openMMContext->getPlatform().getName();
 }
-/////////////////////////////////////////////////////////////////////////////////////////////
 
+/*! <!-- Bind a World's DuMM OpenMMPluginInterface to Context's single shared OpenMM::Context --> */
+void Context::bindWorldToSharedOpenMM(World& world)
+{
+	if (!openMMContext) {
+		OMMRef_initialize();
+	}
+	if (!openMMContext) {
+		throw std::runtime_error("Context::bindWorldToSharedOpenMM: failed to initialize shared OpenMM context.");
+	}
 
+	const int numDummAtoms = world.forceField->getNumAtoms();
+	std::vector<int> dummAtomToAmberIx(numDummAtoms, -1);
 
-    return openMMContext->getPlatform().getName();
-	
+	for (size_t topoIx = 0; topoIx < topologies.size(); ++topoIx) {
+		Topology& topo = topologies[topoIx];
+		for (auto& atom : topo.subAtomList) {
+			const SimTK::DuMM::AtomIndex dAIx = topo.getDuMMAtomIndex(atom.getCompoundAtomIndex());
+			const int amberIx = atom.getNumber();
+			if (int(dAIx) < 0 || int(dAIx) >= numDummAtoms ||
+			    amberIx < 0 || static_cast<size_t>(amberIx) >= atoms.size()) {
+				throw std::out_of_range("Context::bindWorldToSharedOpenMM: invalid DuMM or Amber atom index.");
+			}
+			dummAtomToAmberIx[int(dAIx)] = amberIx;
+		}
+	}
+
+	world.forceField->getOpenMMPluginIfc()->bindSharedOpenMM(
+		openMMSystem.get(),
+		openMMIntegrator.get(),
+		openMMThermostat_ptr,
+		openMMContext.get(),
+		dummAtomToAmberIx);
 }
 
 
 /*! __refOMM__
- * <!-- Calculate OpenMM energy -->
+ * <!-- Calculate OpenMM energy on the shared OpenMM::Context -->
 */
 SimTK::Real Context::OMMRef_calcPotential(const std::vector<std::vector<std::pair<bSpecificAtom *, SimTK::Vec3>>> & atomsLocations, bool wantEnergy, bool wantForces)
 {
-
 	if (!openMMContext) {
-        std::cerr << "ERROR: OpenMM Context is not initialized!" << std::endl;
-        return 0.0;
-    }
+		std::cerr << "ERROR: OpenMM Context is not initialized!" << std::endl;
+		return 0.0;
+	}
 
-    if (atoms.size() != openMMContext->getSystem().getNumParticles()) {
-        std::cerr << "ERROR: Mismatch between atoms vector size (" << atoms.size()
-                  << ") and OpenMM system particles (" 
-                  << openMMContext->getSystem().getNumParticles() << ")!" << std::endl;
-        return 0.0;
-    }
+	if (atoms.size() != static_cast<size_t>(openMMContext->getSystem().getNumParticles())) {
+		std::cerr << "ERROR: Mismatch between atoms vector size (" << atoms.size()
+		          << ") and OpenMM system particles ("
+		          << openMMContext->getSystem().getNumParticles() << ")!" << std::endl;
+		return 0.0;
+	}
 
-	SimTK::Real refPotential = 0.0;
-	std::vector<OpenMM::Vec3> ommAtomsPositions = std::vector<OpenMM::Vec3>(atoms.size());
-	
-	// // Variant 1
-	// int aCnt = -1;
-    // for (auto atom : atoms){
-	// 	aCnt++;
-    //     atomsPositions[aCnt] = OpenMM::Vec3(atom.getX(), atom.getY(), atom.getZ());
-    // }
-	// Varaint 2
-	// int aCnt = -1;
-	// for (auto& topology : (topologies)){
-	// 	for (auto& atom : topology.subAtomList) {
-	// 		aCnt++;
-	// 		atomsPositions[aCnt] = OpenMM::Vec3(atom.getX(), atom.getY(), atom.getZ());
-	// 	}
-	// }
+	if (!(wantEnergy || wantForces)) {
+		return 0.0;
+	}
 
-	// Variant 3
-	int aCnt = -1;
-	for(auto& topology : atomsLocations){
-		for(auto& atomCoordinates : topology){
-			aCnt++;
-			// std::cout
-			// //<< (atomCoordinates.first)->inName
-			// << (atomCoordinates.first)->getCompoundAtomIndex() << " "
-			// << atomCoordinates.second[0] << " "
-			// << atomCoordinates.second[1] << " "
-			// << atomCoordinates.second[2] << std::endl;
-			ommAtomsPositions[aCnt] = OpenMM::Vec3(atomCoordinates.second[0], atomCoordinates.second[1], atomCoordinates.second[2]);
+	ommPositionsBuffer.resize(atoms.size());
+	for (const auto& topology : atomsLocations) {
+		for (const auto& atomCoordinates : topology) {
+			if (atomCoordinates.first == nullptr) {
+				throw std::invalid_argument("Context::OMMRef_calcPotential: null atom pointer");
+			}
+			const int amberIx = atomCoordinates.first->getNumber();
+			if (amberIx < 0 || static_cast<size_t>(amberIx) >= atoms.size()) {
+				throw std::out_of_range("Context::OMMRef_calcPotential: invalid Amber atom index");
+			}
+			ommPositionsBuffer[amberIx] = OpenMM::Vec3(
+				atomCoordinates.second[0],
+				atomCoordinates.second[1],
+				atomCoordinates.second[2]);
 		}
 	}
 
-    // Pass the converted positions to OpenMM
-    openMMContext->setPositions(ommAtomsPositions);
+	openMMContext->setPositions(ommPositionsBuffer);
+	openMMState = openMMContext->getState(
+		(wantForces ? OpenMM::State::Forces : 0) | (wantEnergy ? OpenMM::State::Energy : 0));
 
-    // Ask for energy, forces, or both.
-    OpenMM::State openMMState = openMMContext->getState(
-        (wantForces?OpenMM::State::Forces:0) | (wantEnergy?OpenMM::State::Energy:0)
-    );
-
-    // std::cout << "Energy: " << openMMState.getPotentialEnergy() << std::endl;
-
-    if (wantForces) {
-        const std::vector<OpenMM::Vec3>& openMMForces = openMMState.getForces();
-		int aCnt = -1;
-		for (auto atom : atoms){
-			aCnt++;
-            const OpenMM::Vec3& ommForce = openMMForces[aCnt];
-        }
-
-    }
-
-    if (wantEnergy){
-		refPotential += openMMState.getPotentialEnergy();
-	}
-
-
-	//openMMState.getEnergies_drl_bon();
-	if (verbose) {
-		//std::cout << "Robosample reference OpenMM energy " << refPotential << std::endl;
-	}
-
-	return refPotential;
+	return wantEnergy ? openMMState.getPotentialEnergy() : SimTK::Real(0.0);
 }
 
 /*!
@@ -1822,6 +1780,12 @@ void Context::addWorld(
 	// Needs modeled compounds (valid DuMM atom indices); must precede
 	// realizeTopology / OpenMM initialization.
 	worlds.back().registerConstraints(atoms, bonds);
+
+	// Bind this World's DuMM OpenMMPluginInterface to Context's single shared OpenMM::Context
+	// before World::addSampler / realizeTopology runs.
+	if (useOpenMM) {
+		bindWorldToSharedOpenMM(worlds.back());
+	}
 
 	// This is one to many map
 	worlds.back().loadMbx2AIxMap();

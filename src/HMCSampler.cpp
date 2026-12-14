@@ -3481,6 +3481,9 @@ void HMCSampler::setTimestep(SimTK::Real argTimestep, bool adaptive)
 	timeStepper->updIntegrator().setFixedStepSize(argTimestep);
 	timestep = argTimestep;
 	prevTimestep = argTimestep;
+	if (this->integratorType == IntegratorType::OMMVV) {
+		dumm->setOpenMMTimestep(argTimestep);
+	}
 
 	//std::cout << "shouldAdaptTimestep is " << shouldAdaptTimestep << std::endl;
 }

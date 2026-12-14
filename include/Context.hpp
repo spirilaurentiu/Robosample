@@ -17,8 +17,9 @@
 
 #include <fstream>
 
+#include "../Molmodel/src/gbsa/cpuObcInterface.h"
+
 #if OPENMM_PLATFORM_CPU
-	#include "../Molmodel/src/gbsa/cpuObcInterface.h"
 	#include "../openmm/platforms/cpu/include/CpuPlatform.h"
 #elif OPENMM_PLATFORM_OPENCL
 	#include "../openmm/platforms/opencl/include/OpenCLPlatform.h"
@@ -872,6 +873,8 @@ public:
 	*/ 
 	std::string OMMRef_initialize(void);
 
+	void bindWorldToSharedOpenMM(World& world);
+
 	SimTK::Real OMMRef_calcPotential(
 		const std::vector<std::vector<std::pair<bSpecificAtom *, SimTK::Vec3>>> & atomsLocations,
 		bool wantEnergy, bool wantForces);
@@ -882,23 +885,23 @@ private:
 
 	std::vector<int> worldsRolls;
 
-	//OpenMMPluginInterface refOpenMMPlugin; // __refOMM__
-	std::unique_ptr<OpenMM::Platform> platform; // __refOMM__
-	std::unique_ptr<OpenMM::Context> openMMContext; // __refOMM__
-	std::unique_ptr<OpenMM::System> openMMSystem; // __refOMM__
-
-	std::unique_ptr<OpenMM::NonbondedForce> ommNonbondedForce; // __refOMM__
-	//std::unique_ptr<OpenMM::GBSAOBCForce> ommGBSAOBCForce; // __refOMM__
-	std::unique_ptr<OpenMM::HarmonicBondForce> ommHarmonicBondStretch; // __refOMM__
-	std::unique_ptr<OpenMM::HarmonicAngleForce> ommHarmonicAngleForce; // __refOMM__
-	std::unique_ptr<OpenMM::PeriodicTorsionForce> ommPeriodicTorsionForce; // __refOMM__
-
-	std::unique_ptr<OpenMM::AndersenThermostat> openMMThermostat;
+	// Single process-wide shared OpenMM engine owned by Context.
+	// Destruction order (reverse of declaration): worlds -> openMMContext -> openMMIntegrator -> openMMSystem.
+	std::unique_ptr<OpenMM::Platform> platform;
+	std::unique_ptr<OpenMM::System> openMMSystem;
 	std::unique_ptr<OpenMM::Integrator> openMMIntegrator;
+	std::unique_ptr<OpenMM::Context> openMMContext;
 
+	std::unique_ptr<OpenMM::NonbondedForce> ommNonbondedForce;
+	std::unique_ptr<OpenMM::GBSAOBCForce> ommGBSAOBCForce;
+	std::unique_ptr<OpenMM::HarmonicBondForce> ommHarmonicBondStretch;
+	std::unique_ptr<OpenMM::HarmonicAngleForce> ommHarmonicAngleForce;
+	std::unique_ptr<OpenMM::PeriodicTorsionForce> ommPeriodicTorsionForce;
+	std::unique_ptr<OpenMM::AndersenThermostat> openMMThermostat;
+	OpenMM::AndersenThermostat* openMMThermostat_ptr = nullptr; // non-owning after openMMSystem->addForce()
+
+	mutable std::vector<OpenMM::Vec3> ommPositionsBuffer;
 	mutable OpenMM::State openMMState;
-
-	// end __refOMM__
 
 	std::vector<int> TopologyIXs;
 	std::vector<std::vector<int>> AmberAtomIXs;
