@@ -954,7 +954,7 @@ void Context::Initialize() {
 		World& world = worlds[worldIx];
 
 		// Add this worlds BAT coordinates to it's samplers
-		addSubZMatrixBATsToWorld(worldIx, 0);
+		//addSubZMatrixBATsToWorld(worldIx, 0);
 		//scout("Context::initializeFromFile PrintSubZMatrixBAT: ") << eol;
 		//world.updSampler(0)->PrintSubZMatrixBAT();
 	}
@@ -1274,9 +1274,11 @@ std::string Context::OMMRef_initialize(void)
 	return openMMContext->getPlatform().getName();
 }
 
-/*! <!-- Bind a World's DuMM OpenMMPluginInterface to Context's single shared OpenMM::Context --> */
+/*! <!-- Bind a World's DuMM OpenMMPluginInterface to Context's single shared
+ * OpenMM::Context --> */
 void Context::bindWorldToSharedOpenMM(World& world)
 {
+	// Initialize shared OpenMM context if not already done
 	if (!openMMContext) {
 		OMMRef_initialize();
 	}
@@ -1284,6 +1286,7 @@ void Context::bindWorldToSharedOpenMM(World& world)
 		throw std::runtime_error("Context::bindWorldToSharedOpenMM: failed to initialize shared OpenMM context.");
 	}
 
+	// Map DuMM atoms to Amber atom indices for the shared OpenMM context
 	const int numDummAtoms = world.forceField->getNumAtoms();
 	std::vector<int> dummAtomToAmberIx(numDummAtoms, -1);
 
@@ -1300,6 +1303,7 @@ void Context::bindWorldToSharedOpenMM(World& world)
 		}
 	}
 
+	// Bind the shared OpenMM context to the world's DuMM OpenMMPluginInterface
 	world.forceField->getOpenMMPluginIfc()->bindSharedOpenMM(
 		openMMSystem.get(),
 		openMMIntegrator.get(),
@@ -1312,8 +1316,11 @@ void Context::bindWorldToSharedOpenMM(World& world)
 /*! __refOMM__
  * <!-- Calculate OpenMM energy on the shared OpenMM::Context -->
 */
-SimTK::Real Context::OMMRef_calcPotential(const std::vector<std::vector<std::pair<bSpecificAtom *, SimTK::Vec3>>> & atomsLocations, bool wantEnergy, bool wantForces)
+SimTK::Real Context::OMMRef_calcPotential(
+	const std::vector<std::vector<std::pair<bSpecificAtom *, SimTK::Vec3>>> & atomsLocations,
+	bool wantEnergy, bool wantForces)
 {
+	// Safety guards
 	if (!openMMContext) {
 		std::cerr << "ERROR: OpenMM Context is not initialized!" << std::endl;
 		return 0.0;
@@ -1330,7 +1337,8 @@ SimTK::Real Context::OMMRef_calcPotential(const std::vector<std::vector<std::pai
 		return 0.0;
 	}
 
-	ommPositionsBuffer.resize(atoms.size());
+	// Prepare the OpenMM positions buffer based on the provided atom locations
+	ommPositionsBuffer.resize(atoms.size()); // defensive O(1) integer comparison
 	for (const auto& topology : atomsLocations) {
 		for (const auto& atomCoordinates : topology) {
 			if (atomCoordinates.first == nullptr) {
@@ -1347,6 +1355,7 @@ SimTK::Real Context::OMMRef_calcPotential(const std::vector<std::vector<std::pai
 		}
 	}
 
+	// Set positions and calculate energy/forces if requested
 	openMMContext->setPositions(ommPositionsBuffer);
 	openMMState = openMMContext->getState(
 		(wantForces ? OpenMM::State::Forces : 0) | (wantEnergy ? OpenMM::State::Energy : 0));
@@ -6262,8 +6271,8 @@ void Context::runReplicaWorldRange(
 		int startWorldCnt, int nofWorldsCounted,
 		bool isNonEquilibrium)
 {
-
-			if(isNonEquilibrium){ // Warn if a nonequil world is in front
+			// Warn if a nonequil world is in front
+			if(isNonEquilibrium){ 
 				if(startWorldCnt == 0){
 					std::cout << "REBASONTOP NON-EQUILIBRIUM FRONT " << std::endl << std::flush;
 					std::cerr << "REBASONTOP NON-EQUILIBRIUM FRONT " << std::endl << std::flush;
@@ -6492,7 +6501,7 @@ void Context::RunREX(int equilRounds, int prodRounds)
 			# pragma endregion CONVENIENT_VARS_REPLICA
 
 			// Update BAT map for all the replica's world
-			updSubZMatrixBATsToAllWorlds(replicaIx);
+			//updSubZMatrixBATsToAllWorlds(replicaIx);
 			
 			if(DEBUG_SPEED == 1){ // TIMER
 				Context_time_point = std::chrono::steady_clock::now(); // TIMER
@@ -6549,7 +6558,7 @@ void Context::RunREX(int equilRounds, int prodRounds)
 	        				Context_time_point.time_since_epoch()).count() << "\n";
 			} // DEBUG_SPEED TIMER
 
-
+			// transferCoordinates_WorldToWorld + RunWorld + thermoState.calcQStats + transferCoordinates_WorldToReplica
 			runReplicaWorldRange(replicaIx, 0, wPart.nofEquilibriumWorlds, false);
 			
 			if(DEBUG_SPEED == 1){ // TIMER
@@ -6613,7 +6622,7 @@ void Context::RunREX(int equilRounds, int prodRounds)
 			# pragma endregion CONVENIENT_VARS_REPLICA
 
 			// Update BAT map for all the replica's world
-			updSubZMatrixBATsToAllWorlds(replicaIx);
+			//updSubZMatrixBATsToAllWorlds(replicaIx);
 
 			if(wPart.nofNonequilibriumWorlds){
 
@@ -6662,7 +6671,7 @@ void Context::RunREX(int equilRounds, int prodRounds)
 			# pragma endregion CONVENIENT_VARS_REPLICA
 
 			// Update BAT map for all the replica's world
-			updSubZMatrixBATsToAllWorlds(replicaIx);
+			//updSubZMatrixBATsToAllWorlds(replicaIx);
 
 			if(wPart.nofNonequilibriumWorlds){
 
@@ -6792,56 +6801,44 @@ void Context::writeU(const std::unordered_map<std::string, SimTK::Real>& cache, 
  * <!--	zmatrixbat_ 
  * very inefficient so far -->
 */
-void Context::setSubZmatrixBATStatsToSamplers(int thermoIx, int whichWorld)
-{
-
+//void Context::setSubZmatrixBATStatsToSamplers(int thermoIx, int whichWorld)
+//{
 	//scout("Context::setSubZmatrixBATStatsToSamplers") << eol;
 	//PrintZMatrixTableAndBAT();
-
 	// BAT stats containers to send to samplers
-	std::map<SimTK::Compound::AtomIndex, std::vector<SimTK::Real>&> inBATmeans;
-	std::map<SimTK::Compound::AtomIndex, std::vector<SimTK::Real>&> inBATdiffs;
-	std::map<SimTK::Compound::AtomIndex, std::vector<SimTK::Real>&> inBATvars;
-	std::map<SimTK::Compound::AtomIndex, std::vector<SimTK::Real>&> inBATvars_Alien;
-
-	size_t zMatCnt = 0;
-
-	for (const auto& zRow : zMatrixTable) {
-
-		// Get Compound AtomIndex
-		int childPositionInZMat = 0;
-		bSpecificAtom& atom0 = atoms[zRow[childPositionInZMat]];
-		SimTK::Compound::AtomIndex cAIx = atom0.getCompoundAtomIndex();
-
-		// Get statistics from thermodynamic state
-		std::vector<SimTK::Real>& BATMeans = thermodynamicStates[thermoIx].getBATMeansRow(zMatCnt);
-		std::vector<SimTK::Real>& BATDiffs = thermodynamicStates[thermoIx].getBATDiffsRow(zMatCnt);
-		std::vector<SimTK::Real>& BATVars = thermodynamicStates[thermoIx].getBATVarsRow(zMatCnt);
-
-		// Get statistics from thermostate exchange pair
-		int alienThermoIx = getReplicaExchangePair(thermoIx);
-		std::vector<SimTK::Real>& BATVars_Alien = thermodynamicStates[alienThermoIx].getBATVarsRow(zMatCnt);
-
-		// Insert entry into sampler stats containers
-		inBATmeans.insert({cAIx, BATMeans});
-		inBATdiffs.insert({cAIx, BATDiffs});
-		inBATvars.insert({cAIx, BATVars});
-		inBATvars_Alien.insert({cAIx, BATVars_Alien});
-
-		// Increment Z Matrix row
-		zMatCnt++;
-
-	} // ZMatrix row
-
-	assert((inBATmeans.size() != 0) && 
-		"Context BATmeans size is 0.");
-	assert((inBATdiffs.size() != 0) && 
-		"Context BATdiffs size is 0.");
-	assert((inBATvars.size() != 0) && 
-		"Context BATvars size is 0.");
-	assert((inBATvars_Alien.size() != 0) && 
-		"Context BATvars_Alien size is 0.");
-
+	// std::map<SimTK::Compound::AtomIndex, std::vector<SimTK::Real>&> inBATmeans;
+	// std::map<SimTK::Compound::AtomIndex, std::vector<SimTK::Real>&> inBATdiffs;
+	// std::map<SimTK::Compound::AtomIndex, std::vector<SimTK::Real>&> inBATvars;
+	// std::map<SimTK::Compound::AtomIndex, std::vector<SimTK::Real>&> inBATvars_Alien;
+	// size_t zMatCnt = 0;
+	// for (const auto& zRow : zMatrixTable) {
+	// 	// Get Compound AtomIndex
+	// 	int childPositionInZMat = 0;
+	// 	bSpecificAtom& atom0 = atoms[zRow[childPositionInZMat]];
+	// 	SimTK::Compound::AtomIndex cAIx = atom0.getCompoundAtomIndex();
+	// 	// Get statistics from thermodynamic state
+	// 	std::vector<SimTK::Real>& BATMeans = thermodynamicStates[thermoIx].getBATMeansRow(zMatCnt);
+	// 	std::vector<SimTK::Real>& BATDiffs = thermodynamicStates[thermoIx].getBATDiffsRow(zMatCnt);
+	// 	std::vector<SimTK::Real>& BATVars = thermodynamicStates[thermoIx].getBATVarsRow(zMatCnt);
+	// 	// Get statistics from thermostate exchange pair
+	// 	int alienThermoIx = getReplicaExchangePair(thermoIx);
+	// 	std::vector<SimTK::Real>& BATVars_Alien = thermodynamicStates[alienThermoIx].getBATVarsRow(zMatCnt);
+	// 	// Insert entry into sampler stats containers
+	// 	inBATmeans.insert({cAIx, BATMeans});
+	// 	inBATdiffs.insert({cAIx, BATDiffs});
+	// 	inBATvars.insert({cAIx, BATVars});
+	// 	inBATvars_Alien.insert({cAIx, BATVars_Alien});
+	// 	// Increment Z Matrix row
+	// 	zMatCnt++;
+	// } // ZMatrix row
+	// assert((inBATmeans.size() != 0) && 
+	// 	"Context BATmeans size is 0.");
+	// assert((inBATdiffs.size() != 0) && 
+	// 	"Context BATdiffs size is 0.");
+	// assert((inBATvars.size() != 0) && 
+	// 	"Context BATvars size is 0.");
+	// assert((inBATvars_Alien.size() != 0) && 
+	// 	"Context BATvars_Alien size is 0.");
 	// scout("Context::setSubZmatrixBATStatsToSamplers") << eol;
 	// for (const auto& [key, value] : inBATmeans) {
 	// 	std::cout << "cAIx: " << key << " ";
@@ -6851,12 +6848,11 @@ void Context::setSubZmatrixBATStatsToSamplers(int thermoIx, int whichWorld)
 	// 	}
 	// 	std::cout << std::endl;
 	// }
-
 	// Set samplers BAT stats
-	pHMC(worlds[whichWorld].updSampler(0))->setSubZMatrixBATStats(
-		inBATmeans, inBATdiffs, inBATvars, inBATvars_Alien);
+	// pHMC(worlds[whichWorld].updSampler(0))->setSubZMatrixBATStats(
+	// 	inBATmeans, inBATdiffs, inBATvars, inBATvars_Alien);
 
-}
+//}
 
 /*!
  * <!--  -->
@@ -7439,15 +7435,17 @@ void Context::transferCoordinates_WorldToReplica(int srcWIx, int replicaIx, bool
 		replica.upd_WORK_AtomsLocationsInGround(worlds[srcWIx].getCurrentAtomsLocationsInGround());
 		replica.set_WORK_PotentialEnergy_New(currWorld.calcPotentialEnergy());
 		replica.set_WORK_Fixman(sampler_p->fix_set);
-		replica.set_WORK_ReferencePotentialEnergy_New(OMMRef_calcPotential(replica.get_WORK_AtomsLocationsInGround(), true, true));
+		replica.set_WORK_ReferencePotentialEnergy_New(
+			OMMRef_calcPotential(replica.get_WORK_AtomsLocationsInGround(), true, true));
 	}else{
 		replica.updAtomsLocationsInGround(worlds[srcWIx].getCurrentAtomsLocationsInGround());
 		replica.setPotentialEnergy(currWorld.calcPotentialEnergy());
 		replica.setFixman(sampler_p->fix_set);
-		replica.setReferencePotentialEnergy(OMMRef_calcPotential(replica.getAtomsLocationsInGround(), true, true));		
+		replica.setReferencePotentialEnergy(OMMRef_calcPotential(
+			replica.getAtomsLocationsInGround(),
+			true, true));		
 	}
 	
-
 }
 
 /*! <!-- Coordinate transfer: world to replica WORK coordinates --> */
@@ -8122,7 +8120,7 @@ Context::calc_XPF_XBM_Direct(
  --> */
 SimTK::State& Context::setAtoms_SP_NEW(
 	int destWIx, SimTK::State& someState,
-	const std::vector<std::vector<std::pair<bSpecificAtom *, SimTK::Vec3>>> & otherWorldsAtomsLocations)
+	const std::vector<std::vector<std::pair<bSpecificAtom *, SimTK::Vec3>>> & sourceAtomsLocations)
 {
 	// Get destination world
 	World& destWorld = worlds[destWIx];
@@ -8132,7 +8130,7 @@ SimTK::State& Context::setAtoms_SP_NEW(
 	SimTK::SimbodyMatterSubsystem& matter = *destWorld.matter;
 
 	// Match Compound and DuMM coordinates
-	someState = setAtoms_CompoundsAndDuMM(destWIx, someState, otherWorldsAtomsLocations);
+	someState = setAtoms_CompoundsAndDuMM(destWIx, someState, sourceAtomsLocations);
 
 	if(DEBUG_SPEED == 1){ // TIMER
 		Context_time_point = std::chrono::steady_clock::now(); // TIMER

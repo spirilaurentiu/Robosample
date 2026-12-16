@@ -3185,7 +3185,6 @@ void World::setAtoms_SetDuMMStations(
 		forceField->updIncludedAtomStation(dAIx) = (locs[int(aIx)]);
 		forceField->updAllAtomStation(dAIx) = (locs[int(aIx)]); // full
 
-
 		// Atom placements in clusters
 		forceField->bsetAtomPlacementStation(dAIx, mbx, locs[int(aIx)] );
 

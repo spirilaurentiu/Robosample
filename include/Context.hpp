@@ -819,7 +819,7 @@ public:
 	/**@}**/
 
 
-	void setSubZmatrixBATStatsToSamplers(int thermoIx, int worldCnt);
+	//void setSubZmatrixBATStatsToSamplers(int thermoIx, int worldCnt);
 
 	// Transfer Q statistics
 	void transferQStatistics(int thermoIx, int srcStatsWIx, int destStatsWIx);
