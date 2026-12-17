@@ -459,7 +459,8 @@ void HMCSampler::getMsg_Header(std::stringstream& ss)
 {
 
 	// Print a header at the first sample for initial params
-	ss << (", T, boostT, ts, mdsteps, DISTORT_OPTION");
+	//ss << (", T, boostT, ts, mdsteps, DISTORT_OPTION");
+	ss << (", T, ts, mdsteps, DIS_OPT");
 
 	// Print a header at the first sample for detailed energy terms
 	ss << (", NU");
@@ -467,11 +468,11 @@ void HMCSampler::getMsg_Header(std::stringstream& ss)
 	ss << (", pe_o, pe_n, pe_set");
 	ss << (", ke_prop, ke_n");
 	ss << (", fix_o, fix_n");
-	ss << (", logSineSqrGamma2_o, logSineSqrGamma2_n ");
-	ss << (", etot_n, etot_proposed");
+	//ss << (", logSineSqrGamma2_o, logSineSqrGamma2_n ");
+	ss << (", etot_n, etot_prop");
 	ss << (", JDetLog ");
 	ss << (", acc ");
-	ss << (", MDorMC ");
+	//ss << (", MDorMC ");
 
 }
 
@@ -481,7 +482,7 @@ void HMCSampler::getMsg_Header(std::stringstream& ss)
 void HMCSampler::getMsg_InitialParams(std::stringstream& ss)
 {
 		ss
-		<< ", " << getTemperature() << ", " << getBoostTemperature()
+		<< ", " << getTemperature() // << ", " << getBoostTemperature()
 		<< ", " << getTimestep()
 		<< ", " << getMDStepsPerSample()
 		<<", " << getDistortOpt()
@@ -4577,7 +4578,7 @@ void HMCSampler::getMsg_EnergyDetails(
 	energyDetailsStream	<< ", " << pe_set
 		<< ", " << ke_o << ", " << ke_n
 		<< ", " << fix_o << ", " << fix_n
-		<< ", " << logSineSqrGamma2_o << ", " << logSineSqrGamma2_n
+		//<< ", " << logSineSqrGamma2_o << ", " << logSineSqrGamma2_n
 		<< ", " << etot_n << ", " << etot_o
 		<< ", " << bendStretchJacobianDetLog;
 
@@ -4591,16 +4592,16 @@ void HMCSampler::getMsg_EnergyDetails(
 	// Print simulation type
 	if(this->alwaysAccept == true){
 		//ss << ", (MD)";
-		energyDetailsStream << ", 128";
+		//energyDetailsStream << ", 128";
 	}else{
-		energyDetailsStream << ", 256";
+		//energyDetailsStream << ", 256";
 		//ss << ", (MH)";
 	}
 
 	// DELETE
-	energyDetailsStream << ", " << debug_rand_no;
+	//energyDetailsStream << ", " << debug_rand_no;
 
-	energyDetailsStream	<< ", " << "HARDMOLNAME";
+	//energyDetailsStream	<< ", " << "HARDMOLNAME";
 
 
 	#ifdef PRINTALOT
