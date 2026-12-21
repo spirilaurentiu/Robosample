@@ -4430,7 +4430,7 @@ bool World::generateSamples(int howManySamplesPerRound, std::stringstream& world
     SimTK::State& currentAdvancedState = integ->updAdvancedState();
 
 	//std::cout << "Before World::generateSamples updateAtomListsFromSimbody" << std::endl << std::flush;  this->PrintSubsystemsStages(); this->PrintTimestepperAdvancedStages(); // this->PrintSystemDefaultStateStages(); // FIXTORROLL
-	updateAtomListsFromSimbody(currentAdvancedState); // Update Robosample bAtomList
+	//updateAtomListsFromSimbody(currentAdvancedState); // Update Robosample bAtomList
 	
 	validated = true;
 

@@ -5955,6 +5955,109 @@ void Context::transferQStatistics(int thermoIx, int srcStatsWIx, int destStatsWI
 	sampler->setQvars(thermodynamicStates[thermoIx].getQvars(srcStatsWIx));
 }
 
+
+/*! <!--  -->*/
+void Context::writeLog(int mixi, int replicaIx) {
+	// Check if we want to write to log
+
+	int thermoIx = replica2ThermoIxs[replicaIx];
+	const auto& coords = replicas[replicaIx].getAtomsLocationsInGround();
+	const auto& replica = replicas[replicaIx];
+
+	int whichLog = replica2ThermoIxs[replicaIx];
+	if (!thermodynamicStates[whichLog].logFile.is_open()) {
+		return;
+	}
+
+	// Print stats for each world
+	for (const auto wIx : worldIndexes) {
+		SimTK::State& currentAdvancedState = worlds[wIx].integ->updAdvancedState();
+		const auto& sampler = pHMC((worlds[wIx].samplers[0]));
+
+		const auto temperature = sampler->getTemperature();
+		const auto NU = currentAdvancedState.getNU();
+		const auto acceptedSteps = sampler->acceptedSteps;
+		const auto pe_o = sampler->pe_o;
+		const auto pe_n = sampler->pe_n;
+		const auto pe_set = sampler->pe_set;
+		const auto ke_o = sampler->ke_o;
+		const auto ke_n = sampler->ke_n;
+		const auto ke_set = sampler->ke_set;
+		const auto fix_o = sampler->fix_o;
+		const auto fix_n = sampler->fix_n;
+		const auto fix_set = sampler->fix_set;
+		const auto timestep = sampler->getTimestep();
+		const auto mdstep = sampler->getMDStepsPerSample();
+		const SimTK::Real acc = sampler->numAccepted_period / static_cast<SimTK::Real>(sampler->numSamples_period);
+
+		sampler->numAccepted_period = 0;
+		sampler->numSamples_period = 0;
+
+		// Write to log
+		// round_ix replica_ix temperature world_ix NU accepted_steps pe_o pe_set ke_o ke_n fix_o fix_n fix_set timestep mdstep acc
+		
+		// thermodynamicStates[whichLog].logFile // SALIERI
+		// 		<< std::fixed << std::setprecision(0) << mixi << ","
+        //         << replicaIx << ","
+        //         << std::fixed << std::setprecision(3) << temperature << ","
+        //         << std::fixed << std::setprecision(0) << wIx << ","
+        //         << NU << ","
+        //         << acceptedSteps << ","
+        //         << std::fixed << std::setprecision(2)
+		// 		<< pe_o << ","
+		// 		<< pe_n << ","
+        //         << pe_set << ","
+        //         << ke_o << ","
+        //         << ke_n << ","
+		// 		<< ke_set << ","
+        //         << fix_o << ","
+        //         << fix_n << ","
+        //         << fix_set << ","
+		// 		<< timestep << ","
+		// 		<< mdstep << ","
+		// 		<< acc << std::endl;
+	}
+}
+
+/* bool CHECK_COORDS_FLAG = false;
+#pragma CHECK_COORDS_0
+if(CHECK_COORDS_FLAG){
+	Replica& checkCoords_replica = replicas[replicaIx];
+	int checkCoords_wIx = thermoWorldIxs.front();
+	World& checkCoords_world = worlds[checkCoords_wIx];
+	HMCSampler* sampler_p = checkCoords_world.samplers[0].get();
+	SimTK::State& checkCoords_state = checkCoords_world.integ->updAdvancedState();
+	//checkCoords_world.compoundSystem->realize(checkCoords_state, SimTK::Stage::Velocity);
+	std::cout << "CHECK_COORDS 0 "
+		<< checkCoordinates_Difference(
+			checkCoords_world.getAtomsLocationsInGround(checkCoords_state),
+			checkCoords_replica.getAtomsLocationsInGround())
+		<< std::endl;
+	printStatus(checkCoords_wIx);
+	std::cout << "CHECK_Context::RunREX: stage time " <<" "<< checkCoords_state.getSystemStage() <<" "<< checkCoords_state.getTime() << std::endl << std::flush;
+	std::cout << "CHECK_Context::RunREX q u ValVersion " << checkCoords_state.getQValueVersion() <<" "<< checkCoords_state.getUValueVersion() << std::endl << std::flush;	
+}
+#pragma endregion CHECK_COORDS_0
+*/
+
+/*! <!-- HELPER(RunREX) Write replica and log --> */
+void Context::writeReplicaLogAndDCD(int mixi, int replicaIx, int printFreq) {
+
+    if ((mixi + 1) % printFreq != 0) return;
+    //writeLog(mixi + 1, replicaIx); SALIERI
+    REXLog(mixi + 1, replicaIx);
+    std::cout << std::flush;
+
+    int whichDCD = replica2ThermoIxs[replicaIx];
+    auto [x, y, z] = replicas[replicaIx].getCoordinates();
+
+    for (auto& coord : x) coord *= 10;
+    for (auto& coord : y) coord *= 10;
+    for (auto& coord : z) coord *= 10;
+
+    thermodynamicStates[whichDCD].writeDCD(x, y, z);
+}
+
 /*!
  * <!-- Run a particular world -->
 */
@@ -6159,110 +6262,6 @@ bool Context::RunWorld(int whichWorld, const std::string& header)
 		std::cout << worldOutStream.str() << std::flush;
 	}
 	return validated;
-}
-
-/*! <!--  -->*/
-void Context::writeLog(int mixi, int replicaIx) {
-	// Check if we want to write to log
-
-	int thermoIx = replica2ThermoIxs[replicaIx];
-	const auto& coords = replicas[replicaIx].getAtomsLocationsInGround();
-	const auto& replica = replicas[replicaIx];
-
-	int whichLog = replica2ThermoIxs[replicaIx];
-	if (!thermodynamicStates[whichLog].logFile.is_open()) {
-		return;
-	}
-
-	// Print stats for each world
-	for (const auto wIx : worldIndexes) {
-		SimTK::State& currentAdvancedState = worlds[wIx].integ->updAdvancedState();
-		const auto& sampler = pHMC((worlds[wIx].samplers[0]));
-
-		const auto temperature = sampler->getTemperature();
-		const auto NU = currentAdvancedState.getNU();
-		const auto acceptedSteps = sampler->acceptedSteps;
-		const auto pe_o = sampler->pe_o;
-		const auto pe_n = sampler->pe_n;
-		const auto pe_set = sampler->pe_set;
-		const auto ke_o = sampler->ke_o;
-		const auto ke_n = sampler->ke_n;
-		const auto ke_set = sampler->ke_set;
-		const auto fix_o = sampler->fix_o;
-		const auto fix_n = sampler->fix_n;
-		const auto fix_set = sampler->fix_set;
-		const auto timestep = sampler->getTimestep();
-		const auto mdstep = sampler->getMDStepsPerSample();
-		const SimTK::Real acc = sampler->numAccepted_period / static_cast<SimTK::Real>(sampler->numSamples_period);
-
-		sampler->numAccepted_period = 0;
-		sampler->numSamples_period = 0;
-
-		// Write to log
-		// round_ix replica_ix temperature world_ix NU accepted_steps pe_o pe_set ke_o ke_n fix_o fix_n fix_set timestep mdstep acc
-		
-		// thermodynamicStates[whichLog].logFile // SALIERI
-		// 		<< std::fixed << std::setprecision(0) << mixi << ","
-        //         << replicaIx << ","
-        //         << std::fixed << std::setprecision(3) << temperature << ","
-        //         << std::fixed << std::setprecision(0) << wIx << ","
-        //         << NU << ","
-        //         << acceptedSteps << ","
-        //         << std::fixed << std::setprecision(2)
-		// 		<< pe_o << ","
-		// 		<< pe_n << ","
-        //         << pe_set << ","
-        //         << ke_o << ","
-        //         << ke_n << ","
-		// 		<< ke_set << ","
-        //         << fix_o << ","
-        //         << fix_n << ","
-        //         << fix_set << ","
-		// 		<< timestep << ","
-		// 		<< mdstep << ","
-		// 		<< acc << std::endl;
-	}
-}
-
-
-/* bool CHECK_COORDS_FLAG = false;
-#pragma CHECK_COORDS_0
-if(CHECK_COORDS_FLAG){
-	Replica& checkCoords_replica = replicas[replicaIx];
-	int checkCoords_wIx = thermoWorldIxs.front();
-	World& checkCoords_world = worlds[checkCoords_wIx];
-	HMCSampler* sampler_p = checkCoords_world.samplers[0].get();
-	SimTK::State& checkCoords_state = checkCoords_world.integ->updAdvancedState();
-	//checkCoords_world.compoundSystem->realize(checkCoords_state, SimTK::Stage::Velocity);
-	std::cout << "CHECK_COORDS 0 "
-		<< checkCoordinates_Difference(
-			checkCoords_world.getAtomsLocationsInGround(checkCoords_state),
-			checkCoords_replica.getAtomsLocationsInGround())
-		<< std::endl;
-	printStatus(checkCoords_wIx);
-	std::cout << "CHECK_Context::RunREX: stage time " <<" "<< checkCoords_state.getSystemStage() <<" "<< checkCoords_state.getTime() << std::endl << std::flush;
-	std::cout << "CHECK_Context::RunREX q u ValVersion " << checkCoords_state.getQValueVersion() <<" "<< checkCoords_state.getUValueVersion() << std::endl << std::flush;	
-}
-#pragma endregion CHECK_COORDS_0
-*/
-
-
-/*! <!-- HELPER(RunREX) Write replica and log --> */
-void Context::writeReplicaLogAndDCD(int mixi, int replicaIx, int printFreq) {
-
-    if ((mixi + 1) % printFreq != 0) return;
-    //writeLog(mixi + 1, replicaIx); SALIERI
-    REXLog(mixi + 1, replicaIx);
-    std::cout << std::flush;
-
-    int whichDCD = replica2ThermoIxs[replicaIx];
-    auto [x, y, z] = replicas[replicaIx].getCoordinates();
-
-    for (auto& coord : x) coord *= 10;
-    for (auto& coord : y) coord *= 10;
-    for (auto& coord : z) coord *= 10;
-
-    thermodynamicStates[whichDCD].writeDCD(x, y, z);
 }
 
 /*! <!-- HELPER(RunREX) Run a range of worlds for a replica --> */
@@ -9342,6 +9341,7 @@ Context::calcZMatrixBAT(
 		otherWorldsAtomsLocations)
 {
 
+	// Set Context atomLocations after otherWorldsAtomsLocations argument
 	atomLocations.resize(atoms.size());
 	hasAtomLocation.resize(atoms.size());
 	std::fill(hasAtomLocation.begin(), hasAtomLocation.end(), 0);
@@ -9364,6 +9364,7 @@ Context::calcZMatrixBAT(
 		}
 	}
 
+	// Helper lambda to get atom location with bounds and validity checks
 	const auto getLocation = [&](int atomIx) -> const SimTK::Vec3& {
 		if (atomIx < 0 || static_cast<size_t>(atomIx) >= atomLocations.size()) {
 			throw std::out_of_range("Context::calcZMatrixBAT: invalid Z-matrix atom index "
@@ -9376,6 +9377,7 @@ Context::calcZMatrixBAT(
 		return atomLocations[atomIx];
 	};
 
+	// Calculate BAT from Context atomLocations and put them in Context's ZMatrixBAT
 	int rowCnt = 0;
 	SimTK::Real bondLength, bondBend, bondTorsion;
 	for (const auto& row : zMatrixTable) {
