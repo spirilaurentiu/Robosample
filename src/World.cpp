@@ -2628,45 +2628,7 @@ std::vector< std::vector<
 std::pair <bSpecificAtom *, SimTK::Vec3 > > >
 World::getCurrentAtomsLocationsInGround(void)
 {
-	// Get the state from the integrator
-	SimTK::State& state = integ->updAdvancedState();
-
-	// Return vector
-	std::vector<std::vector<std::pair <bSpecificAtom *, SimTK::Vec3>>> returnVector;
-
-	// Iterate through topologies
-	for (auto& topology : (*topologies)){ 
-		std::vector<std::pair<bSpecificAtom *, SimTK::Vec3>> currentTopologyInfo;
-		currentTopologyInfo.reserve(topology.subAtomList.size());
-
-		// Iterate through atoms
-		for (auto& atom : topology.subAtomList) {
-
-			// Get Compound atom index
-			auto compoundAtomIndex = atom.getCompoundAtomIndex();
-
-			// Get DuMM atom index too for OpenMM
-			const SimTK::DuMM::AtomIndex dAIx = topology.getDuMMAtomIndex(compoundAtomIndex);
-
-			// Calculate atom location in Ground
-			SimTK::Vec3 location;
-
-			// if(samplers[0]->getIntegratorName() == IntegratorType::OMMVV){
-			// 	// ELIZA
-			// 	location = calcAtomLocationInGroundFrameThroughOMM(dAIx);
-			// }else{
-				location = 
-				topology.calcAtomLocationInGroundFrameThroughSimbody(
-					compoundAtomIndex, *forceField, *matter, state);
-			//}
-
-			currentTopologyInfo.emplace_back(&atom, location);
-		}
-
-		returnVector.emplace_back(currentTopologyInfo);
-	}
-
-	return returnVector;
+	return getAtomsLocationsInGround(integ->updAdvancedState());
 }
 
 
@@ -2795,6 +2757,11 @@ void World::PrintFullTransformationGeometry(std::string indS, const SimTK::State
  * realizes Position and uses matter to calculate locations **/
 void World::updateAtomListsFromSimbody(const SimTK::State &state)
 {
+	const bool isOMMVV = (!samplers.empty() && samplers[0]->getIntegratorType() == IntegratorType::OMMVV);
+	if (isOMMVV) {
+		forceField->updateOMMAtomLocationCache();
+	}
+
 	// Iterate through topologies
 	for (auto& topology : (*topologies)){
 
@@ -2802,9 +2769,14 @@ void World::updateAtomListsFromSimbody(const SimTK::State &state)
 		for (auto& atom : topology.subAtomList) {
 
 			const auto compoundAtomIndex = atom.getCompoundAtomIndex();
-			SimTK::Vec3 location =
-				topology.calcAtomLocationInGroundFrameThroughSimbody(
+			SimTK::Vec3 location;
+			if (isOMMVV) {
+				const SimTK::DuMM::AtomIndex dAIx = topology.getDuMMAtomIndex(compoundAtomIndex);
+				location = forceField->OMM_getAtomPositionFromCache(dAIx);
+			} else {
+				location = topology.calcAtomLocationInGroundFrameThroughSimbody(
 					compoundAtomIndex, *forceField, *matter, state);
+			}
 
 			atom.setX(location[0]);
 			atom.setY(location[1]);
@@ -4215,8 +4187,11 @@ SimTK::Real World::calcFullPotentialEnergyIncludingRigidBodies(void)
 // 
 SimTK::Real World::calcPotentialEnergy(void)
 {
+	if (!samplers.empty() && samplers[0]->getIntegratorType() == IntegratorType::OMMVV) {
+		return forceField->OMM_calcPotentialEnergy();
+	}
+
 	SimTK::State& currentAdvancedState = integ->updAdvancedState();
-	updateAtomListsFromSimbody(currentAdvancedState);
 
 	// Set old potential energy of the new world via DuMM !!!
 	return forces->getMultibodySystem().calcPotentialEnergy(currentAdvancedState);
@@ -4510,8 +4485,10 @@ bool World::generateSamples(int howManySamplesPerRound, std::stringstream& world
 			runSamplingLoop(currentAdvancedState); // sample_iteration
         
 		}
-    } else {		
-		unlockAllMobilizers();
+    } else {
+		if (updSampler(0)->getIntegratorType() != IntegratorType::OMMVV) {
+			unlockAllMobilizers();
+		}
         runSamplingLoop(currentAdvancedState); // sample_iteration
     }
 

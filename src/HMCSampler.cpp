@@ -180,6 +180,54 @@ bool HMCSampler::reinitialize(SimTK::State& someState, std::stringstream& sample
 	// Set a validation flag
 	bool validated = true;
 
+	// Fast path for OpenMM Cartesian integration (bypasses Simbody realization & force evaluation)
+	if (this->integratorType == IntegratorType::OMMVV) {
+		if (someState.getSystemTopologyStageVersion() != system->getSystemTopologyCacheVersion()) {
+			someState = compoundSystem->updDefaultState();
+			system->realize(someState, SimTK::Stage::Model);
+		} else if (someState.getSystemStage() < SimTK::Stage::Model) {
+			system->realize(someState, SimTK::Stage::Model);
+		}
+
+		if (this->nofSamples == 0) {
+			int totSize = QsBufferSize * matter->getNQ(someState);
+			for (int i = 0; i < totSize; i++) {
+				QsBuffer.push_back(SimTK::Real(0));
+			}
+		}
+
+		if ((matter->getNumBodies() != (natoms + 1))) {
+			std::cerr << "OMMVV error: nofBodies not equal to nofAtoms: "
+				<< matter->getNumBodies() << " " << (natoms + 1)
+				<< std::endl;
+			throw std::exception();
+		}
+
+		// Only copy from Simbody if positions were not already uploaded directly into OpenMM
+		if (!ommPositionsReady) {
+			Simbody_To_OMM_setAtomsLocationsCartesian(someState);
+		}
+		ommPositionsReady = false;
+
+		omm_locations.resize(matter->getNumBodies());
+		omm_locations_old.resize(matter->getNumBodies());
+		OMM_storeOMMConfiguration_X(dumm->OMM_getPositions());
+
+		setOldPE(OMM_calcPotentialEnergy());
+		setOldFixman(0.0);
+		setOldLogSineSqrGamma2(0.0);
+
+		setSetPE(getOldPE());
+		setSetFixman(0.0);
+		setSetLogSineSqrGamma2(0.0);
+
+		ndofs = someState.getNU();
+		bendStretchJacobianDetLog = 0.0;
+		OMM_setDuMMTemperature(boostT);
+
+		return validated;
+	}
+
 	// After an event handler has made a discontinuous change to the
 	// Integrator's "advanced state", this method must be called to
 	// reinitialize the Integrator.
@@ -189,9 +237,6 @@ bool HMCSampler::reinitialize(SimTK::State& someState, std::stringstream& sample
 		timeStepper->initialize(someState); // updIntegrator().initialize(initState);
 
 		//std::cout << "After  HMCSampler::reinitialize ts->initialize" << std::endl << std::flush;  world->PrintSubsystemsStages(); world->PrintTimestepperAdvancedStages(); // world->PrintSystemDefaultStateStages(); // FIXTORROLL
-
-		if(integratorType == IntegratorType::OMMVV){
-		}
 	}
 
 
@@ -1891,16 +1936,6 @@ void HMCSampler::integrateTrajectory(SimTK::State& someState, bool useNUTS) {
 							pHMC_time_point.time_since_epoch()).count() << "\n";		// TIMER
 			} // DEBUG_SPEED TIMER
 
-			// Somewhere, the topology gets ruined
-			system->realizeTopology();
-
-			if(DEBUG_SPEED == 1){ // TIMER
-				pHMC_time_point = std::chrono::steady_clock::now(); // TIMER
-				std::cout << "TIMER HMCSampler::integrateTrajectory_OMM_realizeTopology "			// TIMER
-							<< std::chrono::duration_cast<std::chrono::nanoseconds>(	// TIMER
-							pHMC_time_point.time_since_epoch()).count() << "\n";		// TIMER			
-			} // DEBUG_SPEED TIMER
-
 		}catch(const std::exception&){
 			// Send general message
 			proposeExceptionCaught = true;
@@ -2538,9 +2573,10 @@ void HMCSampler::OMM_restoreConfiguration(SimTK::State& someState)
 	const std::vector<SimTK::Vec3> omm_locations_old_1(it_begin, it_end);
 
 	dumm->OMM_setOpenMMPositions(omm_locations_old_1);
+	ommPositionsReady = true;
 
-	// Reset Simbody (may not be necessary)
-	OMM_To_Simbody_setAtomsLocations(someState);
+	// Simbody state is bypassed for OMMVV worlds (coordinates are read directly from OpenMM)
+	// OMM_To_Simbody_setAtomsLocations(someState);
 
 	// Old code
 	/* // Restore configuration
@@ -3537,8 +3573,10 @@ void
 HMCSampler::storeOldPotentialEnergies(
 	SimTK::State& someState)
 { 
-	// Ensure stage Position is realized
-	system->realize(someState, SimTK::Stage::Position);
+	// Ensure stage Position is realized for Simbody integrators
+	if (this->integratorType != IntegratorType::OMMVV) {
+		system->realize(someState, SimTK::Stage::Position);
+	}
 
 	// Set old potential energy terms to the last set ones
 	pe_o = pe_set;
@@ -4812,8 +4850,6 @@ void HMCSampler::restoreConfiguration(
 
 	if(integratorType == IntegratorType::OMMVV){
 		OMM_restoreConfiguration(someState);
-		OMM_To_Simbody_setAtomsLocations(someState); // _clean_ seems redundant
-		
 	}else{
 		assignConfFromSetTVector(someState); // _clean_ try setting Q directly
 	}
@@ -4872,14 +4908,14 @@ void HMCSampler::updateEnergies(void)
 void HMCSampler::update(SimTK::State& someState)
 {
 	if(this->integratorType == IntegratorType::OMMVV){
-		// Update Simbody too
-		OMM_To_Simbody_setAtomsLocations(someState);
-		// system->realize(someState, SimTK::Stage::Acceleration);
+		ommPositionsReady = true;
+		if (!this->alwaysAccept) {
+			OMM_storeOMMConfiguration_X(dumm->OMM_getPositions());
+		}
+	} else {
+		// Store final Simbody configuration
+		storeSimbodyConfiguration_XFMs(someState);
 	}
-	
-	// Store final configuration and energy
-	// Store new configuration
-	storeSimbodyConfiguration_XFMs(someState);
 
 	// Set the final energies to the new ones
 	updateEnergies();

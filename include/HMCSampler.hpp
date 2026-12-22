@@ -416,6 +416,9 @@ public:
 	void Simbody_To_OMM_setAtomsLocationsCartesian(SimTK::State& someState,
 		bool throughDumm = true);
 
+	void setOMMPositionsReady(bool ready) { ommPositionsReady = ready; }
+	bool getOMMPositionsReady() const { return ommPositionsReady; }
+
 
 	double OMM_calcPotentialEnergy(void);
 
@@ -758,6 +761,7 @@ protected:
 
 	std::vector<SimTK::Vec3> omm_locations;
 	std::vector<SimTK::Vec3> omm_locations_old;
+	bool ommPositionsReady = false;
 
 	// BEGIN MCSampler
 	std::vector<SimTK::Transform> SetTVector; // Transform matrices

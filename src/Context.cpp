@@ -1312,6 +1312,35 @@ void Context::bindWorldToSharedOpenMM(World& world)
 		dummAtomToAmberIx);
 }
 
+/*! <!-- Scatter grouped (bSpecificAtom*, Vec3) coordinates into canonical Amber order
+ * and upload directly to the shared OpenMM::Context --> */
+void Context::uploadPositionsToSharedOpenMM(
+	const std::vector<std::vector<std::pair<bSpecificAtom *, SimTK::Vec3>>>& atomsLocations)
+{
+	if (!openMMContext) {
+		throw std::runtime_error("Context::uploadPositionsToSharedOpenMM: OpenMM Context is not initialized.");
+	}
+
+	ommPositionsBuffer.resize(atoms.size());
+	for (const auto& topology : atomsLocations) {
+		for (const auto& atomCoordinates : topology) {
+			if (atomCoordinates.first == nullptr) {
+				throw std::invalid_argument("Context::uploadPositionsToSharedOpenMM: null atom pointer");
+			}
+			const int amberIx = atomCoordinates.first->getNumber();
+			if (amberIx < 0 || static_cast<size_t>(amberIx) >= atoms.size()) {
+				throw std::out_of_range("Context::uploadPositionsToSharedOpenMM: invalid Amber atom index");
+			}
+			ommPositionsBuffer[amberIx] = OpenMM::Vec3(
+				atomCoordinates.second[0],
+				atomCoordinates.second[1],
+				atomCoordinates.second[2]);
+		}
+	}
+
+	openMMContext->setPositions(ommPositionsBuffer);
+}
+
 
 /*! __refOMM__
  * <!-- Calculate OpenMM energy on the shared OpenMM::Context -->
@@ -6365,11 +6394,13 @@ void Context::runReplicaWorldRange(
 								Context_time_point.time_since_epoch()).count() << "\n";		// TIMER
 					} // DEBUG_SPEED TIMER
 
-					// Calculate Q statistics
-					if(sampler_p->getAcc() == true){
-						thermoState.calcQStats(wIx, currWorld.getBMps(), currWorld.getPFrs(), currWorld.getAdvancedQs(), currWorld.getNofSamples());
-					}else{
-						thermoState.calcQStats(wIx, currWorld.getBMps(), currWorld.getPFrs(), SimTK::Vector(currWorld.getNQs(), SimTK::Real(0)), currWorld.getNofSamples());
+					// Calculate Q statistics (only meaningful for Simbody internal-coordinate worlds)
+					if (sampler_p->getIntegratorType() != IntegratorType::OMMVV) {
+						if(sampler_p->getAcc() == true){
+							thermoState.calcQStats(wIx, currWorld.getBMps(), currWorld.getPFrs(), currWorld.getAdvancedQs(), currWorld.getNofSamples());
+						}else{
+							thermoState.calcQStats(wIx, currWorld.getBMps(), currWorld.getPFrs(), SimTK::Vector(currWorld.getNQs(), SimTK::Real(0)), currWorld.getNofSamples());
+						}
 					}
 
 					if(DEBUG_SPEED == 1){ // TIMER
@@ -7062,6 +7093,18 @@ void Context::transferCoordinates_WorldToWorld(int srcWIx, int destWIx)
 
 	// Focus on destination world
 	World& destWorld = worlds[destWIx];
+	if (destWorld.getSampler(0)->getIntegratorType() == IntegratorType::OMMVV &&
+	    destWorld.forceField->getOpenMMPluginIfc()->isUsingSharedOpenMM()) {
+		if (destWorld.visual == true) {
+			for (std::size_t topoIx = 0; topoIx < otherWorldsAtomsLocations.size(); ++topoIx) {
+				destWorld.paraMolecularDecorator->setAtomTargets(otherWorldsAtomsLocations[topoIx]);
+			}
+		}
+		uploadPositionsToSharedOpenMM(otherWorldsAtomsLocations);
+		destWorld.updSampler(0)->setOMMPositionsReady(true);
+		return;
+	}
+
 	SimTK::State& someState = currentAdvancedState;
 
 	// New setAtomsLocations
@@ -7416,8 +7459,25 @@ SimTK::Real Context::checkTransferCoordinates_BAT(int srcWIx, int destWIx, bool 
 /*! <!-- Coordinate transfer: replica to world --> */
 void Context::transferCoordinates_ReplicaToWorld(int replicaIx, int destWIx)
 {
-	SimTK::State& state = worlds[destWIx].integ->updAdvancedState();	
-	state = setAtoms_SP_NEW(destWIx, state, replicas[replicaIx].getAtomsLocationsInGround());	
+	World& destWorld = worlds[destWIx];
+	const auto& replicaLocations = replicas[replicaIx].getAtomsLocationsInGround();
+
+	// Shortcut for OpenMM Cartesian worlds: upload directly to shared OpenMM::Context,
+	// bypassing setAtoms_SP_NEW -> Simbody -> Simbody_To_OMM_setAtomsLocationsCartesian
+	if (destWorld.getSampler(0)->getIntegratorType() == IntegratorType::OMMVV &&
+	    destWorld.forceField->getOpenMMPluginIfc()->isUsingSharedOpenMM()) {
+		if (destWorld.visual == true) {
+			for (std::size_t topoIx = 0; topoIx < replicaLocations.size(); ++topoIx) {
+				destWorld.paraMolecularDecorator->setAtomTargets(replicaLocations[topoIx]);
+			}
+		}
+		uploadPositionsToSharedOpenMM(replicaLocations);
+		destWorld.updSampler(0)->setOMMPositionsReady(true);
+		return;
+	}
+
+	SimTK::State& state = destWorld.integ->updAdvancedState();	
+	state = setAtoms_SP_NEW(destWIx, state, replicaLocations);	
 }
 
 /*! <!-- Coordinate transfer: world to replica --> */
@@ -7426,23 +7486,23 @@ void Context::transferCoordinates_WorldToReplica(int srcWIx, int replicaIx, bool
 	Replica& replica = replicas[replicaIx];	
 	World& currWorld = worlds[srcWIx];
 	HMCSampler* sampler_p = worlds[srcWIx].samplers[0].get();
-	SimTK::State& advState = worlds[srcWIx].integ->updAdvancedState();
+	const bool sharedOMM = currWorld.forceField->getOpenMMPluginIfc()->isUsingSharedOpenMM();
+	const SimTK::Real finalPE = sampler_p->getSetPE();
 
 	if(intoWORK){
 		replica.updWORK() += currWorld.getWork();  // TODO merge with Jacobians
 		replica.upd_WORK_Jacobian() += sampler_p->getDistortJacobianDetLog();		
 		replica.upd_WORK_AtomsLocationsInGround(worlds[srcWIx].getCurrentAtomsLocationsInGround());
-		replica.set_WORK_PotentialEnergy_New(currWorld.calcPotentialEnergy());
+		replica.set_WORK_PotentialEnergy_New(finalPE);
 		replica.set_WORK_Fixman(sampler_p->fix_set);
 		replica.set_WORK_ReferencePotentialEnergy_New(
-			OMMRef_calcPotential(replica.get_WORK_AtomsLocationsInGround(), true, true));
+			sharedOMM ? finalPE : OMMRef_calcPotential(replica.get_WORK_AtomsLocationsInGround(), true, false));
 	}else{
 		replica.updAtomsLocationsInGround(worlds[srcWIx].getCurrentAtomsLocationsInGround());
-		replica.setPotentialEnergy(currWorld.calcPotentialEnergy());
+		replica.setPotentialEnergy(finalPE);
 		replica.setFixman(sampler_p->fix_set);
-		replica.setReferencePotentialEnergy(OMMRef_calcPotential(
-			replica.getAtomsLocationsInGround(),
-			true, true));		
+		replica.setReferencePotentialEnergy(
+			sharedOMM ? finalPE : OMMRef_calcPotential(replica.getAtomsLocationsInGround(), true, false));		
 	}
 	
 }
@@ -8787,20 +8847,20 @@ SimTK::Real Context::Roboangle(std::size_t whichWorld,
 
 	SimTK::SimbodyMatterSubsystem& matter = *(worlds[whichWorld].matter);
 
-	int cAIx_1 = atoms[a1].getCompoundAtomIndex();
-	int cAIx_2 = atoms[a2].getCompoundAtomIndex();
-	int cAIx_3 = atoms[a3].getCompoundAtomIndex();
+	const SimTK::Compound::AtomIndex cAIx_1(atoms[a1].getCompoundAtomIndex());
+	const SimTK::Compound::AtomIndex cAIx_2(atoms[a2].getCompoundAtomIndex());
+	const SimTK::Compound::AtomIndex cAIx_3(atoms[a3].getCompoundAtomIndex());
 
-	SimTK::Vec3 a1pos, a2pos, a3pos, a4pos;
-	a1pos = topology.calcAtomLocationInGroundFrameThroughSimbody(
-		SimTK::Compound::AtomIndex(SimTK::Compound::AtomIndex(cAIx_1)),
-		dumm, matter, state);
-	a2pos = topology.calcAtomLocationInGroundFrameThroughSimbody(
-		SimTK::Compound::AtomIndex(SimTK::Compound::AtomIndex(cAIx_2)),
-		dumm, matter, state);
-	a3pos = topology.calcAtomLocationInGroundFrameThroughSimbody(
-		SimTK::Compound::AtomIndex(SimTK::Compound::AtomIndex(cAIx_3)),
-		dumm, matter, state);
+	SimTK::Vec3 a1pos, a2pos, a3pos;
+	if (worlds[whichWorld].getSampler(whichSampler)->getIntegratorType() == IntegratorType::OMMVV) {
+		a1pos = dumm.calcAtomLocationInGroundFrameThroughOMM(topology.getDuMMAtomIndex(cAIx_1));
+		a2pos = dumm.calcAtomLocationInGroundFrameThroughOMM(topology.getDuMMAtomIndex(cAIx_2));
+		a3pos = dumm.calcAtomLocationInGroundFrameThroughOMM(topology.getDuMMAtomIndex(cAIx_3));
+	} else {
+		a1pos = topology.calcAtomLocationInGroundFrameThroughSimbody(cAIx_1, dumm, matter, state);
+		a2pos = topology.calcAtomLocationInGroundFrameThroughSimbody(cAIx_2, dumm, matter, state);
+		a3pos = topology.calcAtomLocationInGroundFrameThroughSimbody(cAIx_3, dumm, matter, state);
+	}
 
 	return bAngle(a1pos, a2pos, a3pos);
 
@@ -8822,28 +8882,22 @@ SimTK::Real Context::Dihedral(std::size_t whichWorld,
 
 	SimTK::Vec3 a1pos, a2pos, a3pos, a4pos;
 
-	// std::cout <<"Context::Dihedral" 
-	// 	<<" | "<< whichWorld <<" "<< whichCompound <<" "<< whichSampler <<" "<< a1 <<" "<< a2 <<" "<< a3 <<" "<< a4
-	// 	<<" | "<< atoms[a1].getInName() <<" "<< atoms[a2].getInName() <<" "<< atoms[a3].getInName() <<" "<< atoms[a4].getInName()
-	// << std::endl;
+	const SimTK::Compound::AtomIndex cAIx_1(atoms[a1].getCompoundAtomIndex());
+	const SimTK::Compound::AtomIndex cAIx_2(atoms[a2].getCompoundAtomIndex());
+	const SimTK::Compound::AtomIndex cAIx_3(atoms[a3].getCompoundAtomIndex());
+	const SimTK::Compound::AtomIndex cAIx_4(atoms[a4].getCompoundAtomIndex());
 
-	int cAIx_1 = atoms[a1].getCompoundAtomIndex();
-	int cAIx_2 = atoms[a2].getCompoundAtomIndex();
-	int cAIx_3 = atoms[a3].getCompoundAtomIndex();
-	int cAIx_4 = atoms[a4].getCompoundAtomIndex();
-
-	a1pos = topology.calcAtomLocationInGroundFrameThroughSimbody(
-		SimTK::Compound::AtomIndex(SimTK::Compound::AtomIndex(cAIx_1)),
-		dumm, matter, state);
-	a2pos = topology.calcAtomLocationInGroundFrameThroughSimbody(
-		SimTK::Compound::AtomIndex(SimTK::Compound::AtomIndex(cAIx_2)),
-		dumm, matter, state);
-	a3pos = topology.calcAtomLocationInGroundFrameThroughSimbody(
-		SimTK::Compound::AtomIndex(SimTK::Compound::AtomIndex(cAIx_3)),
-		dumm, matter, state);
-	a4pos = topology.calcAtomLocationInGroundFrameThroughSimbody(
-		SimTK::Compound::AtomIndex(SimTK::Compound::AtomIndex(cAIx_4)),
-		dumm, matter, state);
+	if (worlds[whichWorld].getSampler(whichSampler)->getIntegratorType() == IntegratorType::OMMVV) {
+		a1pos = dumm.calcAtomLocationInGroundFrameThroughOMM(topology.getDuMMAtomIndex(cAIx_1));
+		a2pos = dumm.calcAtomLocationInGroundFrameThroughOMM(topology.getDuMMAtomIndex(cAIx_2));
+		a3pos = dumm.calcAtomLocationInGroundFrameThroughOMM(topology.getDuMMAtomIndex(cAIx_3));
+		a4pos = dumm.calcAtomLocationInGroundFrameThroughOMM(topology.getDuMMAtomIndex(cAIx_4));
+	} else {
+		a1pos = topology.calcAtomLocationInGroundFrameThroughSimbody(cAIx_1, dumm, matter, state);
+		a2pos = topology.calcAtomLocationInGroundFrameThroughSimbody(cAIx_2, dumm, matter, state);
+		a3pos = topology.calcAtomLocationInGroundFrameThroughSimbody(cAIx_3, dumm, matter, state);
+		a4pos = topology.calcAtomLocationInGroundFrameThroughSimbody(cAIx_4, dumm, matter, state);
+	}
 
 	return bDihedral(a1pos, a2pos, a3pos, a4pos);
 
@@ -8864,15 +8918,16 @@ SimTK::Real Context::Distance(
 
 	SimTK::Vec3 a1pos, a2pos;
 
-	int cAIx_1 = atoms[a1].getCompoundAtomIndex();
-	int cAIx_2 = atoms[a2].getCompoundAtomIndex();
+	const SimTK::Compound::AtomIndex cAIx_1(atoms[a1].getCompoundAtomIndex());
+	const SimTK::Compound::AtomIndex cAIx_2(atoms[a2].getCompoundAtomIndex());
 
-	a1pos = topology.calcAtomLocationInGroundFrameThroughSimbody(
-		SimTK::Compound::AtomIndex(SimTK::Compound::AtomIndex(cAIx_1)),
-		dumm, matter, state);
-	a2pos = topology.calcAtomLocationInGroundFrameThroughSimbody(
-		SimTK::Compound::AtomIndex(SimTK::Compound::AtomIndex(cAIx_2)),
-		dumm, matter, state);
+	if (worlds[whichWorld].getSampler(whichSampler)->getIntegratorType() == IntegratorType::OMMVV) {
+		a1pos = dumm.calcAtomLocationInGroundFrameThroughOMM(topology.getDuMMAtomIndex(cAIx_1));
+		a2pos = dumm.calcAtomLocationInGroundFrameThroughOMM(topology.getDuMMAtomIndex(cAIx_2));
+	} else {
+		a1pos = topology.calcAtomLocationInGroundFrameThroughSimbody(cAIx_1, dumm, matter, state);
+		a2pos = topology.calcAtomLocationInGroundFrameThroughSimbody(cAIx_2, dumm, matter, state);
+	}
 
 	return (a1pos - a2pos).norm();
 
@@ -8884,10 +8939,13 @@ SimTK::State& Context::updAdvancedState(std::size_t whichWorld, std::size_t whic
 	return (pHMC(worlds[whichWorld].updSampler(whichSampler))->updTimeStepper()->updIntegrator()).updAdvancedState();
 }
 
-// Realize Topology Stage for all the Worlds
+// Realize Topology Stage for all the Worlds and keep each integrator's advanced state compatible
 void Context::realizeTopology() {
 	for(auto& world : worlds) {
 		world.getCompoundSystem()->realizeTopology();
+		SimTK::State& advState = world.integ->updAdvancedState();
+		advState = world.getCompoundSystem()->updDefaultState();
+		world.getCompoundSystem()->realize(advState, SimTK::Stage::Model);
 	}
 
 }

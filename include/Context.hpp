@@ -875,6 +875,9 @@ public:
 
 	void bindWorldToSharedOpenMM(World& world);
 
+	void uploadPositionsToSharedOpenMM(
+		const std::vector<std::vector<std::pair<bSpecificAtom *, SimTK::Vec3>>>& atomsLocations);
+
 	SimTK::Real OMMRef_calcPotential(
 		const std::vector<std::vector<std::pair<bSpecificAtom *, SimTK::Vec3>>> & atomsLocations,
 		bool wantEnergy, bool wantForces);
