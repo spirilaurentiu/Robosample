@@ -736,6 +736,10 @@ bool HMCSampler::REBAS_Scale_Mbx(REBAS_MoleculeName_Ix molName, SimTK::Mobilized
 void HMCSampler::perturbPositions(SimTK::State& someState, PositionsPerturbMethod PPM)
 {
 
+	if(DEBUG_SPEED == 1){ // TIMER
+		std::cout << "TIMER HMCSampler::perturbPositions__start_" << std::endl; // TIMER
+	}
+
 	if( PPM != PositionsPerturbMethod::EMPTY ){
 
     	// int nofDihModesIntervals = 7;
@@ -749,11 +753,19 @@ void HMCSampler::perturbPositions(SimTK::State& someState, PositionsPerturbMetho
 		std::vector<SimTK::Real> TORSIONAngles;
 		this->world->calcSimbodyBAT(ZMatrix, BONDLengths, ANGLEBends, TORSIONAngles);
 
+		if(DEBUG_SPEED == 1){ // TIMER
+			std::cout << "TIMER HMCSampler::perturbPositions__calcSimbodyBAT" << std::endl; // TIMER
+		}
+
 		// :::::::::::: (1) Get initial Jacobian ::::::::::::::::::::::::::
 
 		SimTK::Real J_ini = 0, J_fin = 0, J_scale = 0;
 
 		J_ini = calcMobodsBATJacobianDetLog_NEW(someState);
+
+		if(DEBUG_SPEED == 1){ // TIMER
+			std::cout << "TIMER HMCSampler::perturbPositions__calcMobodsBATJacobianDetLog_NEW_ini" << std::endl; // TIMER
+		}
 
 		// :::::::::::: (2) Scale :::::::::::::::::::::::::::::::::::::::::
 
@@ -1028,16 +1040,28 @@ void HMCSampler::perturbPositions(SimTK::State& someState, PositionsPerturbMetho
 					nofScaledBMs++;
 
 				}  // __end__ for qIx
-			}
+			} // __end__ for mbx
+		} // __end__ scaling choices
+
+		if(DEBUG_SPEED == 1){ // TIMER
+			std::cout << "TIMER HMCSampler::perturbPositions__scaling_done" << std::endl; // TIMER
 		}
 
 		system->realize(someState, SimTK::Stage::Acceleration);
+
+		if(DEBUG_SPEED == 1){ // TIMER
+			std::cout << "TIMER HMCSampler::perturbPositions__realizeAcceleration" << std::endl; // TIMER
+		}
 		
 		// PrintSimbodyVec(someState.getQ(), 6, "\nQs_after_scaling"); // @@@@@@@@@@@@@ 
 
 		// :::::::::::: (3) Get final Jacobian ::::::::::::::::::::::::::::
 		
 		J_fin = calcMobodsBATJacobianDetLog_NEW(someState);
+
+		if(DEBUG_SPEED == 1){ // TIMER
+			std::cout << "TIMER HMCSampler::perturbPositions__calcMobodsBATJacobianDetLog_NEW_fin" << std::endl; // TIMER
+		}
 
 		setDistortJacobianDetLog(J_ini + J_scale - J_fin);
 
@@ -3834,7 +3858,7 @@ void HMCSampler::calcNewEnergies(SimTK::State& someState)
 	if(DEBUG_SPEED == 1){ // TIMER
 		pHMC_time_point = std::chrono::steady_clock::now(); // TIMER
 		if(this->integratorType == IntegratorType::OMMVV){
-			std::cout << "TIMER HMCSampler::calcNewEnergies_OMM_calcPotentialEnergy " 			// TIMER
+			std::cout << "TIMER HMCSampler::calcNewEnergies_OMM_calcPotentialAndKineticEnergies " 			// TIMER
 						<< std::chrono::duration_cast<std::chrono::nanoseconds>( 	// TIMER
 						pHMC_time_point.time_since_epoch()).count() << "\n";		// TIMER
 		}else{
