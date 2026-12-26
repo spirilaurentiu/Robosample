@@ -737,7 +737,9 @@ void HMCSampler::perturbPositions(SimTK::State& someState, PositionsPerturbMetho
 {
 
 	if(DEBUG_SPEED == 1){ // TIMER
-		std::cout << "TIMER HMCSampler::perturbPositions__start_" << std::endl; // TIMER
+		std::cout << "TIMER HMCSampler::perturbPositions__start_ " // TIMER
+			<< std::chrono::duration_cast<std::chrono::nanoseconds>( 	// TIMER
+				pHMC_time_point.time_since_epoch()).count() << "\n";		// TIMER
 	}
 
 	if( PPM != PositionsPerturbMethod::EMPTY ){
@@ -754,7 +756,9 @@ void HMCSampler::perturbPositions(SimTK::State& someState, PositionsPerturbMetho
 		this->world->calcSimbodyBAT(ZMatrix, BONDLengths, ANGLEBends, TORSIONAngles);
 
 		if(DEBUG_SPEED == 1){ // TIMER
-			std::cout << "TIMER HMCSampler::perturbPositions__calcSimbodyBAT" << std::endl; // TIMER
+			std::cout << "TIMER HMCSampler::perturbPositions__calcSimbodyBAT " // TIMER
+				<< std::chrono::duration_cast<std::chrono::nanoseconds>( 	// TIMER
+				pHMC_time_point.time_since_epoch()).count() << "\n";		// TIMER
 		}
 
 		// :::::::::::: (1) Get initial Jacobian ::::::::::::::::::::::::::
@@ -764,7 +768,9 @@ void HMCSampler::perturbPositions(SimTK::State& someState, PositionsPerturbMetho
 		J_ini = calcMobodsBATJacobianDetLog_NEW(someState);
 
 		if(DEBUG_SPEED == 1){ // TIMER
-			std::cout << "TIMER HMCSampler::perturbPositions__calcMobodsBATJacobianDetLog_NEW_ini" << std::endl; // TIMER
+			std::cout << "TIMER HMCSampler::perturbPositions__calcMobodsBATJacobianDetLog_NEW_ini " // TIMER
+				<< std::chrono::duration_cast<std::chrono::nanoseconds>( 	// TIMER
+				pHMC_time_point.time_since_epoch()).count() << "\n";		// TIMER
 		}
 
 		// :::::::::::: (2) Scale :::::::::::::::::::::::::::::::::::::::::
@@ -1044,13 +1050,17 @@ void HMCSampler::perturbPositions(SimTK::State& someState, PositionsPerturbMetho
 		} // __end__ scaling choices
 
 		if(DEBUG_SPEED == 1){ // TIMER
-			std::cout << "TIMER HMCSampler::perturbPositions__scaling_done" << std::endl; // TIMER
+			std::cout << "TIMER HMCSampler::perturbPositions__scaling_done " // TIMER
+				<< std::chrono::duration_cast<std::chrono::nanoseconds>( 	// TIMER
+				pHMC_time_point.time_since_epoch()).count() << "\n";		// TIMER
 		}
 
 		system->realize(someState, SimTK::Stage::Acceleration);
 
 		if(DEBUG_SPEED == 1){ // TIMER
-			std::cout << "TIMER HMCSampler::perturbPositions__realizeAcceleration" << std::endl; // TIMER
+			std::cout << "TIMER HMCSampler::perturbPositions__realizeAcceleration " // TIMER
+				<< std::chrono::duration_cast<std::chrono::nanoseconds>( 	// TIMER
+				pHMC_time_point.time_since_epoch()).count() << "\n";		// TIMER
 		}
 		
 		// PrintSimbodyVec(someState.getQ(), 6, "\nQs_after_scaling"); // @@@@@@@@@@@@@ 
@@ -1060,7 +1070,9 @@ void HMCSampler::perturbPositions(SimTK::State& someState, PositionsPerturbMetho
 		J_fin = calcMobodsBATJacobianDetLog_NEW(someState);
 
 		if(DEBUG_SPEED == 1){ // TIMER
-			std::cout << "TIMER HMCSampler::perturbPositions__calcMobodsBATJacobianDetLog_NEW_fin" << std::endl; // TIMER
+			std::cout << "TIMER HMCSampler::perturbPositions__calcMobodsBATJacobianDetLog_NEW_fin " // TIMER
+				<< std::chrono::duration_cast<std::chrono::nanoseconds>( 	// TIMER
+				pHMC_time_point.time_since_epoch()).count() << "\n";		// TIMER
 		}
 
 		setDistortJacobianDetLog(J_ini + J_scale - J_fin);
