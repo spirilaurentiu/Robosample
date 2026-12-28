@@ -383,7 +383,23 @@ void LAHMCSampler::calcProposedKineticAndTotalEnergy(SimTK::State& someState){
 /** Apply the L operator **/
 void LAHMCSampler::integrateTrajectory(SimTK::State& someState){    
     try {
-        this->timeStepper->stepTo(someState.getTime() + (timestep*MDStepsPerSample));
+        const SimTK::Real tStart = someState.getTime();
+        const SimTK::Real targetTime = tStart + (timestep * MDStepsPerSample);
+        const SimTK::Real penultimateTime = tStart + (timestep * (MDStepsPerSample - 1));
+
+        if (MDStepsPerSample > 1 && penultimateTime > tStart && penultimateTime < targetTime) {
+            const bool prevWantEnergy = dumm->getWantEnergyInDynamics();
+            struct RestoreWantEnergy {
+                SimTK::DuMMForceFieldSubsystem* ff;
+                bool prev;
+                ~RestoreWantEnergy() { ff->setWantEnergyInDynamics(prev); }
+            } restoreGuard{dumm, prevWantEnergy};
+
+            dumm->setWantEnergyInDynamics(false);
+            this->timeStepper->stepTo(penultimateTime);
+            dumm->setWantEnergyInDynamics(prevWantEnergy);
+        }
+        this->timeStepper->stepTo(targetTime);
         system->realize(someState, SimTK::Stage::Position);
     }catch(const std::exception&){
         proposeExceptionCaught = true;

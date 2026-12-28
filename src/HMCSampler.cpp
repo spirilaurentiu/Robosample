@@ -1804,7 +1804,23 @@ void HMCSampler::integrateTrajectory(SimTK::State& someState, bool useNUTS) {
 
 //world->PrintSimbodyStateCache(someState); // FIXTORROLL
 
-				world->timeStepper->stepTo(someState.getTime() + timestep * MDStepsPerSample);
+				const SimTK::Real tStart = someState.getTime();
+				const SimTK::Real targetTime = tStart + timestep * MDStepsPerSample;
+				const SimTK::Real penultimateTime = tStart + timestep * (MDStepsPerSample - 1);
+
+				if (MDStepsPerSample > 1 && penultimateTime > tStart && penultimateTime < targetTime) {
+					const bool prevWantEnergy = dumm->getWantEnergyInDynamics();
+					struct RestoreWantEnergy {
+						SimTK::DuMMForceFieldSubsystem* ff;
+						bool prev;
+						~RestoreWantEnergy() { ff->setWantEnergyInDynamics(prev); }
+					} restoreGuard{dumm, prevWantEnergy};
+
+					dumm->setWantEnergyInDynamics(false);
+					world->timeStepper->stepTo(penultimateTime);
+					dumm->setWantEnergyInDynamics(prevWantEnergy);
+				}
+				world->timeStepper->stepTo(targetTime);
 				
 
 				if(DEBUG_SPEED == 1){ // TIMER
