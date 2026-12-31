@@ -6070,11 +6070,11 @@ if(CHECK_COORDS_FLAG){
 */
 
 /*! <!-- HELPER(RunREX) Write replica and log --> */
-void Context::writeReplicaLogAndDCD(int mixi, int replicaIx, int printFreq) {
-
-    if ((mixi + 1) % printFreq != 0) return;
-    //writeLog(mixi + 1, replicaIx); SALIERI
-    REXLog(mixi + 1, replicaIx);
+void Context::writeReplicaLogAndDCD(int mixi, int replicaIx, int printFreq)
+{
+    const int round = this->nofRounds + 2; // 1-based REX round index
+    if (printFreq <= 0 || (round % printFreq) != 0) return;
+    REXLog(round, replicaIx);
     std::cout << std::flush;
 
     int whichDCD = replica2ThermoIxs[replicaIx];
