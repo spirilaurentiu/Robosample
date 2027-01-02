@@ -702,6 +702,9 @@ public:
 	const int getSwapEvery(void);
 	void setSwapEvery(const int& n);
 
+	// Number of equilibrium mixing opportunities per cycle in REMC and REBASONTOP.
+	void setNofAttPerExchange(int n);
+
 	// StartingFrom argument is for alternating odd and even neighbors
 	void mixNeighboringReplicas(unsigned int startingFrom);
 
@@ -1001,6 +1004,7 @@ private:
 		    std::uniform_real_distribution<SimTK::Real>(SimTK::Zero, SimTK::One);
 
 	int swapEvery = 1;
+	int nofAttPerExchange = 6;
 
 	// Non-equilibrium parameters
 	std::vector<SimTK::Real> qScaleFactorsEven;

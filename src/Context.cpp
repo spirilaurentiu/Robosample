@@ -5,6 +5,7 @@
 #include "readAmberInput.hpp"
 
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <sys/stat.h>
 #include <sys/sysinfo.h>
@@ -4833,7 +4834,7 @@ bool Context::attemptREXSwap(int thermoState_C, int thermoState_H)
     //      << endl;
 
 
-	bool printTerms = false, printWithoutText = true;
+	bool printTerms = false, printWithoutText = false;
 	if (printTerms){
 		std::cout << "thermoIxs " << thermoState_C << " " << thermoState_H << std::endl;
 		std::cout << "replicaIxs " << replica_X << " " << replica_Y << std::endl;
@@ -4974,9 +4975,11 @@ bool Context::attemptREXSwap(int thermoState_C, int thermoState_H)
 		//swapPotentialEnergies(replica_X, replica_Y);
 		//swapReferencePotentialEnergies(replica_X, replica_Y);
 
-		std::cout << "1" 
-		<<", " << unifSample
-		<< endl << endl;
+		if(printWithoutText){
+			std::cout << "1" 
+			<<", " << unifSample
+			<< endl << endl;
+		}
 
 		returnValue = true;
 
@@ -4991,9 +4994,11 @@ bool Context::attemptREXSwap(int thermoState_C, int thermoState_H)
 		// - no need because it is restored in RunREX
 		// Don't swap thermodynamics states nor energies
 
-		std::cout << "0"
-		<<", " << unifSample 
-		<< endl << endl;
+		if(printWithoutText){
+			std::cout << "0"
+			<<", " << unifSample 
+			<< endl << endl;
+		}
 
 		returnValue = false;
 	}
@@ -6512,10 +6517,6 @@ void Context::RunREX(int equilRounds, int prodRounds)
 
 		if(DEBUG_MEMORY){stdcout_memdebug("Context::RunREX cyclIx_BEGIN_" + std::to_string(cyclIx));}
 
-		// Update work scale factors
-		//prepareExchangePairs(mixi, 0);
-		//updThermostatesQScaleFactors(mixi);
-
 		// @@@@@@@@@@ LOOP THROUGH REPLICAS (EQUILIBRIUM) ------------------------------------->
 		for (int replicaIx = 0; replicaIx < nofReplicas; replicaIx++){ // BY_REPLICA
 
@@ -6622,7 +6623,7 @@ void Context::RunREX(int equilRounds, int prodRounds)
 		RUN_TYPE originalRunType = getRunType();
 		if((originalRunType == RUN_TYPE::REBASONTOP) or (originalRunType == RUN_TYPE::REMC)) {
 			setRunType(RUN_TYPE::REMC);
-			for(int remcIx = 0; remcIx < 6; remcIx++){
+			for(int remcIx = 0; remcIx < nofAttPerExchange; remcIx++){
 				prepareExchangePairs(mixi, 0);
         		mixReplicas(mixi, 0);
 				mixi++;
@@ -6992,6 +6993,13 @@ const int Context::getSwapEvery(){
 
 void Context::setSwapEvery(const int& n){
 	swapEvery = n;
+}
+
+void Context::setNofAttPerExchange(int n){
+	if (n < 0) {
+		throw std::invalid_argument("nofAttPerExchange must be non-negative");
+	}
+	nofAttPerExchange = n;
 }
 
 void Context::writePdbs(int someIndex, int thermodynamicStateIx)
